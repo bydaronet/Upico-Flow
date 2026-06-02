@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../../shared/widgets/status_chip.dart';
 import '../../../shared/widgets/sync_banner.dart';
 import '../../auth/application/auth_controller.dart';
+import '../../jornada/presentation/jornada_bar.dart';
 import '../application/tickets_controller.dart';
 import '../domain/ticket.dart';
 
@@ -29,6 +30,7 @@ class MisOtsScreen extends ConsumerWidget {
       ),
       body: Column(
         children: <Widget>[
+          const JornadaBar(),
           const SyncBanner(),
           Expanded(
             child: RefreshIndicator(

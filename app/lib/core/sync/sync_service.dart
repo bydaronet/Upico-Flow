@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http_parser/http_parser.dart';
 import 'package:path/path.dart' as p;
 
+import '../../features/jornada/data/jornada_dao.dart';
 import '../../features/tickets/data/local/media_dao.dart';
 import '../../features/tickets/data/local/tickets_dao.dart';
 import '../database/database_provider.dart';
@@ -24,12 +25,17 @@ final mediaDaoProvider = Provider<MediaDao>((ref) {
   return MediaDao(ref.watch(appDatabaseProvider).db);
 });
 
+final jornadaDaoSyncProvider = Provider<JornadaDao>((ref) {
+  return JornadaDao(ref.watch(appDatabaseProvider).db);
+});
+
 final syncServiceProvider = Provider<SyncService>((ref) {
   return SyncService(
     dio: ref.watch(dioProvider),
     outbox: ref.watch(outboxDaoProvider),
     tickets: ref.watch(ticketsDaoProvider),
     media: ref.watch(mediaDaoProvider),
+    jornada: ref.watch(jornadaDaoSyncProvider),
   );
 });
 
@@ -53,15 +59,18 @@ class SyncService {
     required OutboxDao outbox,
     required TicketsDao tickets,
     required MediaDao media,
+    required JornadaDao jornada,
   })  : _dio = dio,
         _outbox = outbox,
         _tickets = tickets,
-        _media = media;
+        _media = media,
+        _jornada = jornada;
 
   final Dio _dio;
   final OutboxDao _outbox;
   final TicketsDao _tickets;
   final MediaDao _media;
+  final JornadaDao _jornada;
 
   bool _running = false;
 
@@ -138,10 +147,17 @@ class SyncService {
         );
         await _media.confirmMaterial(item.id, resp.data?['id'] as String?);
         return;
+      case OutboxKind.geoPing:
+        await _dio.post<Map<String, dynamic>>(
+          '/jornada/${item.payload['jornadaId']}/locations',
+          data: <String, dynamic>{'pings': item.payload['pings']},
+          options: _idem(item),
+        );
+        await _jornada.confirmGeoPings(item.id);
+        return;
       case OutboxKind.jornadaOpen:
       case OutboxKind.jornadaClose:
-      case OutboxKind.geoPing:
-        // Wired up in Sprint 3's handlers.
+        // Open/close are online direct calls, not queued — never enqueued.
         await _dispatchExtended(item);
         return;
       case OutboxKind.unknown:

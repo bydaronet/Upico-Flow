@@ -6,6 +6,8 @@ App de campo **offline-first** para técnicos de un ISP.
 - **Sprint 1**: **motor offline** (cache SQLite + outbox + worker de sync), detalle de OT,
   cambio de estado y comentarios — todo funciona sin señal y sincroniza al volver la red.
 - **Sprint 2**: **fotos** (cámara/galería, viven en el BFF) y **materiales** por OT, offline vía outbox.
+- **Sprint 3**: **jornada** (abrir/cerrar con consentimiento) y **geolocalización** solo con jornada
+  abierta; los pings van por el outbox (la jornada open/close es online).
 
 > El móvil habla **solo JWT** con el BFF; nunca ve la cookie de UPICO v4.
 > Contrato app ↔ BFF: [`../docs/API_CONTRACT.md`](../docs/API_CONTRACT.md).
