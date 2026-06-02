@@ -60,6 +60,22 @@ flutter run --dart-define=BFF_BASE_URL=http://10.0.2.2:8080
 > `flutter pub get`, `flutter analyze` y `flutter test` **no** requieren las carpetas
 > de plataforma; solo `flutter run` (que necesita un dispositivo/emulador) las pide.
 
+### Probar en el navegador — demo web SIN instalar nada
+
+Si no tenés el SDK de Flutter ni un emulador, podés ver la app en el navegador: se compila
+**Flutter Web dentro de Docker** y se sirve con nginx. Solo abrís una URL.
+
+```powershell
+.\bff\dev-up.ps1            # 1) BFF arriba (Postgres + mock v4) en :8080
+.\app\web-demo.ps1          # 2) compila + sirve la web en http://localhost:8082
+# abrí http://localhost:8082 · login: tecnico@isp.com / secret · tenant: isp-norte
+docker rm -f upico-web      # bajar la web
+```
+
+La app web habla con el BFF en `localhost:8080` (CORS habilitado). En web la DB local usa
+SQLite-wasm (IndexedDB) y la captura de fotos usa el selector de archivos del navegador. Para la
+experiencia completa offline/cámara/GPS, lo ideal sigue siendo un **móvil real**.
+
 ### Permisos de plataforma (tras `flutter create .`)
 
 Las funciones de Sprint 2/3 necesitan permisos que se declaran en las carpetas de plataforma:
