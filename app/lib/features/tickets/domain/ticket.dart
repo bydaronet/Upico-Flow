@@ -3,6 +3,7 @@
 /// Hand-written `fromJson` — no codegen. Fields are camelCase per
 /// `docs/API_CONTRACT.md`. Enums carry a safe `unknown` fallback so an
 /// unexpected value from the BFF never crashes the list.
+library;
 
 /// OT lifecycle status. Wire values are snake_case strings.
 enum TicketStatus {
@@ -79,6 +80,9 @@ enum TicketCategory {
   general,
   unknown;
 
+  /// Wire value (v4 uses the lowercase enum name verbatim).
+  String get wire => name;
+
   String get label {
     switch (this) {
       case TicketCategory.instalacion:
@@ -134,6 +138,9 @@ enum TicketPriority {
   urgente,
   unknown;
 
+  /// Wire value (v4 uses the lowercase enum name verbatim).
+  String get wire => name;
+
   String get label {
     switch (this) {
       case TicketPriority.baja:
@@ -177,6 +184,10 @@ class Ticket {
     required this.createdAt,
     this.customerName,
     this.scheduledDate,
+    this.description = '',
+    this.serviceId = '',
+    this.resolvedAt,
+    this.hasPending = false,
   });
 
   final String id;
@@ -195,6 +206,15 @@ class Ticket {
   final String assignedTo;
   final DateTime createdAt;
 
+  // --- Detail-only fields (Sprint 1). Empty/null on list rows. ---
+  final String description;
+  final String serviceId;
+  final DateTime? resolvedAt;
+
+  /// True when there are local, not-yet-synced changes for this ticket (e.g. an
+  /// optimistic status change still sitting in the outbox).
+  final bool hasPending;
+
   factory Ticket.fromJson(Map<String, dynamic> json) {
     return Ticket(
       id: (json['id'] as String?) ?? '',
@@ -207,6 +227,75 @@ class Ticket {
       scheduledDate: _parseDate(json['scheduledDate']),
       assignedTo: (json['assignedTo'] as String?) ?? '',
       createdAt: _parseDate(json['createdAt']) ?? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+      description: (json['description'] as String?) ?? '',
+      serviceId: (json['serviceId'] as String?) ?? '',
+      resolvedAt: _parseDate(json['resolvedAt']),
+    );
+  }
+
+  /// Builds a Ticket from a `tickets` table row.
+  factory Ticket.fromDb(Map<String, Object?> row) {
+    return Ticket(
+      id: row['id'] as String? ?? '',
+      title: row['title'] as String? ?? '',
+      status: TicketStatus.fromWire(row['status'] as String?),
+      category: TicketCategory.fromWire(row['category'] as String?),
+      priority: TicketPriority.fromWire(row['priority'] as String?),
+      customerId: row['customer_id'] as String? ?? '',
+      customerName: row['customer_name'] as String?,
+      scheduledDate: _parseDate(row['scheduled_date']),
+      assignedTo: row['assigned_to'] as String? ?? '',
+      createdAt: _parseDate(row['created_at']) ?? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+      description: row['description'] as String? ?? '',
+      serviceId: row['service_id'] as String? ?? '',
+      resolvedAt: _parseDate(row['resolved_at']),
+      hasPending: (row['has_pending'] as int? ?? 0) == 1,
+    );
+  }
+
+  /// Maps to a `tickets` table row (without bookkeeping columns the DAO sets).
+  Map<String, Object?> toDbValues() {
+    return <String, Object?>{
+      'id': id,
+      'title': title,
+      'description': description,
+      'status': status.wire,
+      'category': category.wire,
+      'priority': priority.wire,
+      'customer_id': customerId,
+      'customer_name': customerName,
+      'service_id': serviceId,
+      'scheduled_date': scheduledDate?.toIso8601String(),
+      'resolved_at': resolvedAt?.toIso8601String(),
+      'assigned_to': assignedTo,
+      'created_at': createdAt.toIso8601String(),
+      'has_pending': hasPending ? 1 : 0,
+    };
+  }
+
+  Ticket copyWith({
+    TicketStatus? status,
+    TicketPriority? priority,
+    TicketCategory? category,
+    String? title,
+    String? description,
+    bool? hasPending,
+  }) {
+    return Ticket(
+      id: id,
+      title: title ?? this.title,
+      status: status ?? this.status,
+      category: category ?? this.category,
+      priority: priority ?? this.priority,
+      customerId: customerId,
+      assignedTo: assignedTo,
+      createdAt: createdAt,
+      customerName: customerName,
+      scheduledDate: scheduledDate,
+      description: description ?? this.description,
+      serviceId: serviceId,
+      resolvedAt: resolvedAt,
+      hasPending: hasPending ?? this.hasPending,
     );
   }
 

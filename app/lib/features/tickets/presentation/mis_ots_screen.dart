@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../shared/widgets/status_chip.dart';
+import '../../../shared/widgets/sync_banner.dart';
 import '../../auth/application/auth_controller.dart';
 import '../application/tickets_controller.dart';
 import '../domain/ticket.dart';
@@ -25,20 +27,27 @@ class MisOtsScreen extends ConsumerWidget {
           ),
         ],
       ),
-      body: RefreshIndicator(
-        onRefresh: () =>
-            ref.read(ticketsControllerProvider.notifier).refresh(),
-        child: ticketsAsync.when(
-          loading: () => const _LoadingState(),
-          error: (error, _) => _ErrorState(
-            message: _messageFor(error),
-            onRetry: () =>
-                ref.read(ticketsControllerProvider.notifier).refresh(),
+      body: Column(
+        children: <Widget>[
+          const SyncBanner(),
+          Expanded(
+            child: RefreshIndicator(
+              onRefresh: () =>
+                  ref.read(ticketsControllerProvider.notifier).refresh(),
+              child: ticketsAsync.when(
+                loading: () => const _LoadingState(),
+                error: (error, _) => _ErrorState(
+                  message: _messageFor(error),
+                  onRetry: () =>
+                      ref.read(ticketsControllerProvider.notifier).refresh(),
+                ),
+                data: (tickets) => tickets.isEmpty
+                    ? const _EmptyState()
+                    : _TicketList(tickets: tickets),
+              ),
+            ),
           ),
-          data: (tickets) => tickets.isEmpty
-              ? const _EmptyState()
-              : _TicketList(tickets: tickets),
-        ),
+        ],
       ),
     );
   }
@@ -107,8 +116,7 @@ class _TicketCard extends StatelessWidget {
     return Card(
       child: InkWell(
         borderRadius: BorderRadius.circular(14),
-        // Detail screen arrives in Sprint 1; tap is a no-op placeholder.
-        onTap: () {},
+        onTap: () => context.push('/tickets/${ticket.id}'),
         child: Padding(
           padding: const EdgeInsets.all(16),
           child: Column(
@@ -123,7 +131,11 @@ class _TicketCard extends StatelessWidget {
                       style: theme.textTheme.titleMedium,
                     ),
                   ),
-                  const SizedBox(width: 12),
+                  if (ticket.hasPending) ...<Widget>[
+                    const _CardPendingDot(),
+                    const SizedBox(width: 8),
+                  ],
+                  const SizedBox(width: 4),
                   StatusChip(status: ticket.status),
                 ],
               ),
@@ -207,6 +219,26 @@ class _MetaChip extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Small amber dot marking an OT with local, not-yet-synced changes.
+class _CardPendingDot extends StatelessWidget {
+  const _CardPendingDot();
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: 'Cambios sin enviar',
+      child: Container(
+        width: 12,
+        height: 12,
+        decoration: const BoxDecoration(
+          color: Color(0xFFF59E0B),
+          shape: BoxShape.circle,
+        ),
       ),
     );
   }

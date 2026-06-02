@@ -1,5 +1,6 @@
 /// Domain models for authentication. All JSON (de)serialization is hand-written
 /// — no codegen (`json_serializable`/`freezed`) is used anywhere in this app.
+library;
 
 /// The JWT pair issued by the BFF.
 ///

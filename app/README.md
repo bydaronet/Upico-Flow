@@ -1,7 +1,10 @@
 # Upico-Flow — App (Flutter)
 
-App de campo **offline-first** para técnicos de un ISP. **Sprint 0**: login real contra el
-BFF (JWT + refresh) y pantalla **"Mis OTs"**.
+App de campo **offline-first** para técnicos de un ISP.
+
+- **Sprint 0**: login real contra el BFF (JWT + refresh) y pantalla **"Mis OTs"**.
+- **Sprint 1**: **motor offline** (cache SQLite + outbox + worker de sync), detalle de OT,
+  cambio de estado y comentarios — todo funciona sin señal y sincroniza al volver la red.
 
 > El móvil habla **solo JWT** con el BFF; nunca ve la cookie de UPICO v4.
 > Contrato app ↔ BFF: [`../docs/API_CONTRACT.md`](../docs/API_CONTRACT.md).
@@ -10,9 +13,26 @@ BFF (JWT + refresh) y pantalla **"Mis OTs"**.
 
 - Flutter (stable, null-safe), Material 3.
 - `flutter_riverpod` (estado), `dio` (red), `flutter_secure_storage` (tokens), `go_router` (navegación).
+- `sqflite` (cache + outbox local), `connectivity_plus` (online/offline), `uuid` (claves de idempotencia).
 - **Sin codegen.** No hay `freezed`, `json_serializable`, `riverpod_generator` ni archivos `.g.dart`.
   Toda la (de)serialización JSON y todos los providers están escritos a mano.
   Corre con solo `flutter pub get` (no hace falta `build_runner`).
+  > Nota: se usa **`sqflite` (SQL a mano) en lugar de `drift`** justamente para no depender de
+  > `build_runner`/codegen — misma semántica offline-first (cache local + outbox), sin paso de generación.
+
+## Motor offline (Sprint 1)
+
+Patrón **outbox**: la UI siempre lee del cache local (SQLite); la red solo lo refresca.
+
+- **Lecturas** (`TicketsRepository`): `cached*()` sirven la UI al instante; `refresh*()` traen del BFF y
+  actualizan el cache. La lista y el detalle muestran el cache aunque no haya señal.
+- **Mutaciones** (cambio de estado, comentarios): se aplican **optimistamente** al cache y se encolan en
+  la tabla `outbox` (nunca se mandan inline). El técnico sigue trabajando offline.
+- **Worker de sync** (`SyncService`/`SyncController`): drena el outbox en orden FIFO cuando vuelve la red
+  (escucha `connectivity_plus`), estampando cada request con `Idempotency-Key` para que un reintento tras
+  un ACK perdido **no duplique** nada (el BFF replaya la respuesta — ver `API_CONTRACT.md`).
+- **Affordances**: banner de estado (`SyncBanner`), punto ámbar en OTs con cambios sin enviar, y badge
+  **"sin enviar"** en comentarios optimistas.
 
 ## Requisitos
 
@@ -61,27 +81,32 @@ flutter test
 ```
 
 - `ticket_parse_test.dart` — parseo de `Ticket.fromJson` (incl. fallbacks).
+- `ticket_detail_parse_test.dart` — campos de detalle, round-trip al row de DB, `copyWith`, comentarios.
+- `outbox_item_test.dart` — serialización del item de outbox (round-trip DB) y mapeo de `kind`.
 - `status_chip_test.dart` — render del chip de estado y badge de prioridad.
 
 ## Estructura (feature-first)
 
 ```
 lib/
-  main.dart                       # ProviderScope + MaterialApp.router + tema
+  main.dart                       # abre la DB + ProviderScope override + arranca sync
   core/
     config/app_config.dart        # BFF_BASE_URL vía --dart-define
     storage/token_storage.dart    # secure_storage: access/refresh
     network/dio_client.dart       # dio + AuthInterceptor (bearer + refresh single-flight)
-    router/app_router.dart        # go_router con redirect de auth + splash
+    router/app_router.dart        # go_router: auth + splash + /tickets/:id
+    database/                     # sqflite: AppDatabase (esquema versionado) + provider
+    connectivity/                 # connectivity_plus → online/offline
+    sync/                         # outbox (item/dao) + SyncService + SyncController
   features/
     auth/      (data / domain / application / presentation)
-    tickets/   (data / domain / application / presentation)
+    tickets/   (data[/local dao] / domain / application / presentation)
   shared/
     widgets/status_chip.dart      # chip de estado alto contraste + badge de prioridad
+    widgets/sync_banner.dart      # banner de estado del motor offline
     theme/app_theme.dart          # tema claro alto contraste, texto grande, targets ≥ 48dp
 test/
-  ticket_parse_test.dart
-  status_chip_test.dart
+  ticket_parse_test.dart · ticket_detail_parse_test.dart · outbox_item_test.dart · status_chip_test.dart
 ```
 
 ## Comportamiento de auth (resumen)

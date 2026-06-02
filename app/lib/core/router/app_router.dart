@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../features/auth/application/auth_controller.dart';
 import '../../features/auth/presentation/login_screen.dart';
 import '../../features/tickets/presentation/mis_ots_screen.dart';
+import '../../features/tickets/presentation/ot_detail_screen.dart';
 
 /// Splash shown while auth state is `unknown` (loading tokens on boot).
 class SplashScreen extends StatelessWidget {
@@ -86,6 +87,13 @@ final goRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/',
         builder: (context, state) => const MisOtsScreen(),
+        routes: <RouteBase>[
+          GoRoute(
+            path: 'tickets/:id',
+            builder: (context, state) =>
+                OtDetailScreen(ticketId: state.pathParameters['id']!),
+          ),
+        ],
       ),
     ],
   );
