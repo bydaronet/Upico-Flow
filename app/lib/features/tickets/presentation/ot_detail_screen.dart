@@ -7,6 +7,8 @@ import '../application/ticket_detail_controller.dart';
 import '../data/tickets_repository.dart';
 import '../domain/ticket.dart';
 import '../domain/ticket_comment.dart';
+import 'widgets/materials_section.dart';
+import 'widgets/photos_section.dart';
 
 /// Detail of a single OT: header, status switcher, and comment thread. Fully
 /// offline-aware — status changes and comments are applied optimistically and
@@ -84,6 +86,10 @@ class _DetailBody extends ConsumerWidget {
                 .read(ticketDetailControllerProvider(ticketId).notifier)
                 .changeStatus(s),
           ),
+          const SizedBox(height: 24),
+          PhotosSection(ticketId: ticketId),
+          const SizedBox(height: 24),
+          MaterialsSection(ticketId: ticketId),
           const SizedBox(height: 24),
           _SectionLabel('Comentarios (${detail.comments.length})'),
           const SizedBox(height: 8),

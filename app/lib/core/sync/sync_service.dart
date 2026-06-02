@@ -1,6 +1,11 @@
+import 'dart:io';
+
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http_parser/http_parser.dart';
+import 'package:path/path.dart' as p;
 
+import '../../features/tickets/data/local/media_dao.dart';
 import '../../features/tickets/data/local/tickets_dao.dart';
 import '../database/database_provider.dart';
 import '../network/dio_client.dart';
@@ -15,11 +20,16 @@ final ticketsDaoProvider = Provider<TicketsDao>((ref) {
   return TicketsDao(ref.watch(appDatabaseProvider).db);
 });
 
+final mediaDaoProvider = Provider<MediaDao>((ref) {
+  return MediaDao(ref.watch(appDatabaseProvider).db);
+});
+
 final syncServiceProvider = Provider<SyncService>((ref) {
   return SyncService(
     dio: ref.watch(dioProvider),
     outbox: ref.watch(outboxDaoProvider),
     tickets: ref.watch(ticketsDaoProvider),
+    media: ref.watch(mediaDaoProvider),
   );
 });
 
@@ -42,13 +52,16 @@ class SyncService {
     required Dio dio,
     required OutboxDao outbox,
     required TicketsDao tickets,
+    required MediaDao media,
   })  : _dio = dio,
         _outbox = outbox,
-        _tickets = tickets;
+        _tickets = tickets,
+        _media = media;
 
   final Dio _dio;
   final OutboxDao _outbox;
   final TicketsDao _tickets;
+  final MediaDao _media;
 
   bool _running = false;
 
@@ -115,20 +128,25 @@ class SyncService {
         await _tickets.confirmComment(item.id, resp.data?['id'] as String?);
         return;
       case OutboxKind.ticketPhoto:
+        await _dispatchPhoto(item);
+        return;
       case OutboxKind.ticketMaterial:
+        final resp = await _dio.post<Map<String, dynamic>>(
+          '/tickets/${item.ticketId}/materials',
+          data: item.payload,
+          options: _idem(item),
+        );
+        await _media.confirmMaterial(item.id, resp.data?['id'] as String?);
+        return;
       case OutboxKind.jornadaOpen:
       case OutboxKind.jornadaClose:
       case OutboxKind.geoPing:
-        // Wired up in their respective sprints' handlers.
+        // Wired up in Sprint 3's handlers.
         await _dispatchExtended(item);
         return;
       case OutboxKind.unknown:
         // Unknown kind: drop it dead rather than loop forever.
-        throw DioException(
-          requestOptions: RequestOptions(path: '/'),
-          response: Response(requestOptions: RequestOptions(path: '/'), statusCode: 400),
-          message: 'unknown outbox kind',
-        );
+        throw _definitive('unknown outbox kind');
     }
   }
 
@@ -136,14 +154,58 @@ class SyncService {
         headers: <String, dynamic>{'Idempotency-Key': item.idempotencyKey},
       );
 
-  /// Handlers for Sprint 2/3 kinds live here so the core switch stays readable.
-  /// Extended by [SyncServiceExtensions] in their feature modules.
-  Future<void> _dispatchExtended(OutboxItem item) async {
-    throw DioException(
-      requestOptions: RequestOptions(path: '/'),
-      response: Response(requestOptions: RequestOptions(path: '/'), statusCode: 400),
-      message: 'handler not registered for ${item.kind.wire}',
+  /// Uploads a queued photo as multipart/form-data. A missing local file is a
+  /// definitive failure (the capture is gone) → marked dead, not retried.
+  Future<void> _dispatchPhoto(OutboxItem item) async {
+    final localPath = item.payload['localPath'] as String?;
+    if (localPath == null || !File(localPath).existsSync()) {
+      throw _definitive('photo file missing');
+    }
+    final form = FormData.fromMap(<String, dynamic>{
+      'kind': item.payload['kind'] ?? 'general',
+      if (item.payload['caption'] != null) 'caption': item.payload['caption'],
+      'file': await MultipartFile.fromFile(
+        localPath,
+        filename: p.basename(localPath),
+        contentType: _mediaTypeFor(localPath),
+      ),
+    });
+    final resp = await _dio.post<Map<String, dynamic>>(
+      '/tickets/${item.ticketId}/photos',
+      data: form,
+      options: _idem(item),
     );
+    await _media.confirmPhoto(
+      item.id,
+      serverId: resp.data?['id'] as String?,
+      url: resp.data?['url'] as String?,
+    );
+  }
+
+  /// Handlers for Sprint 3 kinds live here so the core switch stays readable.
+  Future<void> _dispatchExtended(OutboxItem item) async {
+    throw _definitive('handler not registered for ${item.kind.wire}');
+  }
+
+  /// A definitive (non-retryable) failure, modelled as a 400 so [drain] marks
+  /// the item dead instead of retrying forever.
+  DioException _definitive(String message) => DioException(
+        requestOptions: RequestOptions(path: '/'),
+        response: Response(requestOptions: RequestOptions(path: '/'), statusCode: 400),
+        message: message,
+      );
+
+  MediaType _mediaTypeFor(String path) {
+    switch (p.extension(path).toLowerCase()) {
+      case '.png':
+        return MediaType('image', 'png');
+      case '.webp':
+        return MediaType('image', 'webp');
+      case '.heic':
+        return MediaType('image', 'heic');
+      default:
+        return MediaType('image', 'jpeg');
+    }
   }
 
   bool _isTransient(DioException e) {

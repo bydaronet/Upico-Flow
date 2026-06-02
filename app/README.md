@@ -5,6 +5,7 @@ App de campo **offline-first** para técnicos de un ISP.
 - **Sprint 0**: login real contra el BFF (JWT + refresh) y pantalla **"Mis OTs"**.
 - **Sprint 1**: **motor offline** (cache SQLite + outbox + worker de sync), detalle de OT,
   cambio de estado y comentarios — todo funciona sin señal y sincroniza al volver la red.
+- **Sprint 2**: **fotos** (cámara/galería, viven en el BFF) y **materiales** por OT, offline vía outbox.
 
 > El móvil habla **solo JWT** con el BFF; nunca ve la cookie de UPICO v4.
 > Contrato app ↔ BFF: [`../docs/API_CONTRACT.md`](../docs/API_CONTRACT.md).
@@ -56,6 +57,18 @@ flutter run --dart-define=BFF_BASE_URL=http://10.0.2.2:8080
 
 > `flutter pub get`, `flutter analyze` y `flutter test` **no** requieren las carpetas
 > de plataforma; solo `flutter run` (que necesita un dispositivo/emulador) las pide.
+
+### Permisos de plataforma (tras `flutter create .`)
+
+Las funciones de Sprint 2/3 necesitan permisos que se declaran en las carpetas de plataforma:
+
+- **Cámara / Galería** (`image_picker`, Sprint 2):
+  - iOS `ios/Runner/Info.plist`: `NSCameraUsageDescription`, `NSPhotoLibraryUsageDescription`.
+  - Android: el plugin ya declara lo necesario; para cámara, `<uses-permission android:name="android.permission.CAMERA"/>` si se requiere.
+- **Ubicación** (`geolocator`, Sprint 3):
+  - iOS: `NSLocationWhenInUseUsageDescription` (y `NSLocationAlwaysAndWhenInUseUsageDescription` si se usa en background).
+  - Android: `ACCESS_FINE_LOCATION` / `ACCESS_COARSE_LOCATION` (y `ACCESS_BACKGROUND_LOCATION` solo si hace falta).
+  - **La app solo pide ubicación con jornada abierta**; nada en background fuera de jornada.
 
 ### URL del BFF por plataforma
 
