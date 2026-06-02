@@ -19,29 +19,25 @@ $app  = $PSScriptRoot
 $root = Split-Path $app -Parent
 $ca   = Join-Path $root '.docker-ca\corp-ca.crt'
 $web  = Join-Path $app 'build\web'
+$conf = Join-Path $app 'web-nginx.conf'
 
 # Mount the corp CA into the build container if present (TLS-intercepting proxy).
 $caMount = @()
-$caInject = ''
 if (Test-Path $ca) {
   $caMount = @('-v', "${ca}:/certs/corp-ca.crt:ro")
-  $caInject = 'cat /certs/corp-ca.crt >> /etc/ssl/certs/ca-certificates.crt && export SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt &&'
   Write-Host "[web-demo] using corp CA bundle: $ca"
 }
 
 Write-Host "[web-demo] building Flutter Web (BFF=$BffUrl)... this takes a few minutes"
-$build = "$caInject git config --global --add safe.directory /app; " +
-         "flutter create --platforms=web --project-name upico_flow . >/dev/null 2>&1 && " +
-         "flutter pub get >/dev/null 2>&1 && " +
-         "dart run sqflite_common_ffi_web:setup >/dev/null 2>&1 && " +
-         "flutter build web --release --dart-define=BFF_BASE_URL=$BffUrl"
-docker run --rm @caMount -v "${app}:/app" -v upico_pubcache:/root/.pub-cache -w /app `
-  ghcr.io/cirruslabs/flutter:stable sh -c $build
+docker run --rm @caMount -v "${app}:/app" -v upico_pubcache:/root/.pub-cache `
+  -e BFF_BASE_URL="$BffUrl" -w /app `
+  ghcr.io/cirruslabs/flutter:stable sh /app/build-web.sh
 if ($LASTEXITCODE -ne 0) { throw "web build failed" }
 
 Write-Host "[web-demo] serving build/web with nginx on port $Port"
 docker rm -f upico-web 2>$null | Out-Null
-docker run -d --name upico-web -p "${Port}:80" -v "${web}:/usr/share/nginx/html:ro" nginx:alpine | Out-Null
+docker run -d --name upico-web -p "${Port}:80" `
+  -v "${web}:/usr/share/nginx/html:ro" -v "${conf}:/etc/nginx/conf.d/default.conf:ro" nginx:alpine | Out-Null
 Start-Sleep 2
 Write-Host ""
 Write-Host "[web-demo] Open  http://localhost:$Port  in your browser." -ForegroundColor Green

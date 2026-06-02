@@ -10,9 +10,15 @@ import 'shared/theme/app_theme.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // Open the offline database before the app runs, then inject it so the rest
-  // of the tree reads it synchronously.
-  final database = await AppDatabase.open();
+  // Open the offline database before the app runs. If it fails (e.g. a broken
+  // local SQLite environment), show a clear error instead of a blank screen.
+  final AppDatabase database;
+  try {
+    database = await AppDatabase.open();
+  } catch (e) {
+    runApp(_StartupError(message: '$e'));
+    return;
+  }
 
   runApp(
     ProviderScope(
@@ -22,6 +28,44 @@ Future<void> main() async {
       child: const UpicoFlowApp(),
     ),
   );
+}
+
+/// Minimal fallback shown when the local database can't be opened at startup.
+class _StartupError extends StatelessWidget {
+  const _StartupError({required this.message});
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      debugShowCheckedModeBanner: false,
+      home: Scaffold(
+        body: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                const Icon(Icons.storage_rounded, size: 56, color: Color(0xFFB91C1C)),
+                const SizedBox(height: 16),
+                const Text(
+                  'No se pudo iniciar el almacenamiento local',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  message,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 13, color: Color(0xFF64748B)),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class UpicoFlowApp extends ConsumerWidget {
