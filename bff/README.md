@@ -75,6 +75,23 @@ docker compose -f bff/docker-compose.yml down -v
 Brings up Postgres (16), the mock v4 (8081), and the BFF (8080). The BFF waits for both
 dependencies to be healthy, then runs migrations on startup.
 
+> The BFF is an **API** — `GET /` is a 404 by design. Probe `GET /healthz` (200) or the
+> `/v1/...` routes (with a Bearer token). Mock login: `tecnico@isp.com` / `secret`.
+
+### Local dev without the image build (`dev-up.ps1`)
+
+If `docker compose --build` can't run (e.g. a **TLS-intercepting corporate proxy** blocks Go
+module / apk downloads inside the Docker build), use the PowerShell helpers, which compile static
+binaries with the `golang` image and run them in alpine containers — no image build needed:
+
+```powershell
+.\bff\dev-up.ps1            # builds + starts pg + mock v4 + BFF on http://localhost:8080
+.\bff\dev-down.ps1          # stops everything   (-Volumes also drops the module cache)
+```
+
+`dev-up.ps1` auto-mounts a CA bundle at `.docker-ca/corp-ca.crt` (gitignored) if present, so
+`go build` trusts the proxy; on a normal network it just builds without it.
+
 ## Run manually (no Docker)
 
 ```bash
