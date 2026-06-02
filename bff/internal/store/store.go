@@ -17,6 +17,8 @@ type Store struct {
 	V4Sessions    *V4SessionRepo
 	RefreshTokens *RefreshTokenRepo
 	Idempotency   *IdempotencyRepo
+	Photos        *PhotoRepo
+	Materials     *MaterialRepo
 }
 
 // New opens a pgxpool against databaseURL and pings it.
@@ -45,6 +47,8 @@ func New(ctx context.Context, databaseURL string) (*Store, error) {
 	s.V4Sessions = &V4SessionRepo{pool: pool}
 	s.RefreshTokens = &RefreshTokenRepo{pool: pool}
 	s.Idempotency = &IdempotencyRepo{pool: pool}
+	s.Photos = &PhotoRepo{pool: pool}
+	s.Materials = &MaterialRepo{pool: pool}
 	return s, nil
 }
 

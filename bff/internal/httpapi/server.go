@@ -8,17 +8,20 @@ import (
 
 	"github.com/bydaronet/upico-flow/bff/internal/auth"
 	"github.com/bydaronet/upico-flow/bff/internal/crypto"
+	"github.com/bydaronet/upico-flow/bff/internal/storage"
 	"github.com/bydaronet/upico-flow/bff/internal/store"
 	"github.com/bydaronet/upico-flow/bff/internal/upico"
 )
 
 // Deps holds everything the HTTP handlers need.
 type Deps struct {
-	Store   *store.Store
-	Cipher  *crypto.Cipher
-	JWT     *auth.JWTManager
-	Refresh *auth.RefreshManager
-	Upico   *upico.Client
+	Store          *store.Store
+	Cipher         *crypto.Cipher
+	JWT            *auth.JWTManager
+	Refresh        *auth.RefreshManager
+	Upico          *upico.Client
+	Blob           storage.BlobStore
+	MaxUploadBytes int64
 }
 
 // Server bundles dependencies and exposes the chi router.
@@ -47,6 +50,13 @@ func NewRouter(deps Deps) http.Handler {
 			r.Get("/tickets/{id}", s.handleGetTicket)
 			r.Patch("/tickets/{id}", s.handlePatchTicket)
 			r.Post("/tickets/{id}/comments", s.handleAddComment)
+
+			// Sprint 2: photos + materials (live in the BFF, linked by ticket_id).
+			r.Post("/tickets/{id}/photos", s.handleUploadPhoto)
+			r.Get("/tickets/{id}/photos", s.handleListPhotos)
+			r.Get("/photos/{photoId}", s.handleGetPhoto)
+			r.Post("/tickets/{id}/materials", s.handleAddMaterial)
+			r.Get("/tickets/{id}/materials", s.handleListMaterials)
 		})
 	})
 

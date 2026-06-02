@@ -44,3 +44,9 @@ func userIDFromCtx(ctx context.Context) string {
 	v, _ := ctx.Value(ctxKeyUserID).(string)
 	return v
 }
+
+// tenantFromCtx returns the authenticated tenant (set by jwtAuth).
+func tenantFromCtx(ctx context.Context) string {
+	v, _ := ctx.Value(ctxKeyTenant).(string)
+	return v
+}

@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -30,6 +31,10 @@ type Config struct {
 	// V4SessionTTL is the assumed lifetime of a v4 upico_session cookie when v4
 	// does not provide an explicit expiry.
 	V4SessionTTL time.Duration
+	// UploadDir is the filesystem root for ticket photo attachments (Sprint 2).
+	UploadDir string
+	// MaxUploadBytes caps a single photo upload.
+	MaxUploadBytes int64
 }
 
 // Load reads configuration from the environment and validates it. It returns a
@@ -84,6 +89,9 @@ func Load() (*Config, error) {
 		errs = append(errs, fmt.Sprintf("V4_SESSION_TTL: %v", err))
 	}
 
+	uploadDir := getDefault("UPLOAD_DIR", "uploads")
+	maxUpload := parseInt64Default("MAX_UPLOAD_BYTES", 10*1024*1024) // 10 MiB
+
 	if len(errs) > 0 {
 		return nil, fmt.Errorf("invalid configuration:\n  - %s", strings.Join(errs, "\n  - "))
 	}
@@ -97,7 +105,21 @@ func Load() (*Config, error) {
 		CredKey:         credKey,
 		UpicoV4BaseURL:  v4BaseURL,
 		V4SessionTTL:    v4SessionTTL,
+		UploadDir:       uploadDir,
+		MaxUploadBytes:  maxUpload,
 	}, nil
+}
+
+func parseInt64Default(key string, def int64) int64 {
+	v := os.Getenv(key)
+	if v == "" {
+		return def
+	}
+	n, err := strconv.ParseInt(v, 10, 64)
+	if err != nil || n <= 0 {
+		return def
+	}
+	return n
 }
 
 func getDefault(key, def string) string {

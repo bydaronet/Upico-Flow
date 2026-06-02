@@ -18,6 +18,7 @@ import (
 	"github.com/bydaronet/upico-flow/bff/internal/crypto"
 	"github.com/bydaronet/upico-flow/bff/internal/httpapi"
 	"github.com/bydaronet/upico-flow/bff/internal/session"
+	"github.com/bydaronet/upico-flow/bff/internal/storage"
 	"github.com/bydaronet/upico-flow/bff/internal/store"
 	"github.com/bydaronet/upico-flow/bff/internal/upico"
 )
@@ -63,12 +64,20 @@ func run() error {
 	jwtMgr := auth.NewJWTManager(cfg.JWTSecret, cfg.AccessTokenTTL)
 	refreshMgr := auth.NewRefreshManager(db.RefreshTokens, cfg.RefreshTokenTTL)
 
+	// Blob store for ticket photos (Sprint 2).
+	blob, err := storage.NewDiskStore(cfg.UploadDir)
+	if err != nil {
+		return err
+	}
+
 	router := httpapi.NewRouter(httpapi.Deps{
-		Store:   db,
-		Cipher:  cipher,
-		JWT:     jwtMgr,
-		Refresh: refreshMgr,
-		Upico:   v4Client,
+		Store:          db,
+		Cipher:         cipher,
+		JWT:            jwtMgr,
+		Refresh:        refreshMgr,
+		Upico:          v4Client,
+		Blob:           blob,
+		MaxUploadBytes: cfg.MaxUploadBytes,
 	})
 
 	srv := &http.Server{

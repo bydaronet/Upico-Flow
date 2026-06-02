@@ -128,6 +128,38 @@ Request:
 Response `201`: el comentario creado (mismo shape que un item de `comments`).
 Errores: `400 invalid_request` (body vacío) · `401 unauthorized` · `404 not_found` · `502 upstream_unavailable`.
 
+## Fotos de OT (Sprint 2) — viven en el BFF
+v4 NO tiene fotos; el BFF las guarda (disco) y las linkea por `ticket_id`, scopeadas por tenant.
+
+### `POST /v1/tickets/{id}/photos` — subir foto
+`multipart/form-data`: campo **`file`** (imagen jpeg/png/webp/heic) + opcionales `kind`
+(`antes|despues|cierre|general`, default `general`) y `caption`.
+Headers: `Authorization` · `Idempotency-Key` (recomendado). Límite: `MAX_UPLOAD_BYTES` (10 MiB default).
+Response `201`:
+```json
+{ "id": "<uuid>", "ticketId": "T-1024", "url": "/v1/photos/<uuid>",
+  "contentType": "image/png", "sizeBytes": 68, "kind": "cierre", "caption": "Trabajo terminado",
+  "createdAt": "2026-06-02T16:00:00Z" }
+```
+Errores: `400 invalid_request` (sin file / tipo no soportado / muy grande) · `401 unauthorized`.
+
+### `GET /v1/tickets/{id}/photos` — listar fotos
+Response `200`: `{ "items": [ <photoDTO>, ... ] }` (metadata; los bytes se bajan por `url`).
+
+### `GET /v1/photos/{photoId}` — bytes de la foto
+Devuelve la imagen cruda con su `Content-Type` (auth + scopeada por tenant). `404 not_found` si no existe.
+
+## Materiales de OT (Sprint 2) — viven en el BFF
+Insumos usados en la visita. v4 no los tiene; el BFF los guarda linkeados por `ticket_id`.
+
+### `POST /v1/tickets/{id}/materials` — agregar material
+Headers: `Authorization` · `Idempotency-Key` (recomendado).
+Request: `{ "sku": "RJ45", "name": "Conector RJ45", "quantity": 3.5, "unit": "u" }` (`name` requerido; `quantity` default 1, > 0).
+Response `201`: `{ "id": "<uuid>", "ticketId": "T-1024", "sku": "RJ45", "name": "Conector RJ45", "quantity": 3.5, "unit": "u", "createdAt": "..." }`.
+
+### `GET /v1/tickets/{id}/materials` — listar materiales
+Response `200`: `{ "items": [ <materialDTO>, ... ] }`.
+
 ## `GET /healthz`
 Liveness. `200 { "status": "ok" }`.
 
