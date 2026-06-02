@@ -19,6 +19,8 @@ type Store struct {
 	Idempotency   *IdempotencyRepo
 	Photos        *PhotoRepo
 	Materials     *MaterialRepo
+	Jornadas      *JornadaRepo
+	Geo           *GeoRepo
 }
 
 // New opens a pgxpool against databaseURL and pings it.
@@ -49,6 +51,8 @@ func New(ctx context.Context, databaseURL string) (*Store, error) {
 	s.Idempotency = &IdempotencyRepo{pool: pool}
 	s.Photos = &PhotoRepo{pool: pool}
 	s.Materials = &MaterialRepo{pool: pool}
+	s.Jornadas = &JornadaRepo{pool: pool}
+	s.Geo = &GeoRepo{pool: pool}
 	return s, nil
 }
 

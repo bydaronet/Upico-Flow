@@ -160,6 +160,35 @@ Response `201`: `{ "id": "<uuid>", "ticketId": "T-1024", "sku": "RJ45", "name": 
 ### `GET /v1/tickets/{id}/materials` — listar materiales
 Response `200`: `{ "items": [ <materialDTO>, ... ] }`.
 
+## Jornada + geolocalización (Sprint 3) — viven en el BFF
+Geo SOLO con **jornada abierta** y **consentimiento** (CLAUDE.md regla 6). El BFF rechaza
+ubicaciones contra una jornada cerrada o ajena.
+
+### `POST /v1/jornada/open` — abrir jornada
+Headers: `Authorization` · `Idempotency-Key` (recomendado).
+Request: `{ "consent": true }` (consentimiento **obligatorio**).
+Response `201`: `{ "id": "<uuid>", "startedAt": "...", "endedAt": "", "consent": true, "status": "open" }`.
+Errores: `400 consent_required` (sin consentimiento). Reabrir (misma key o ya abierta) devuelve la jornada abierta.
+
+### `GET /v1/jornada/current` — jornada actual
+Response `200`: `{ "jornada": <jornadaDTO> | null }` (null si no hay jornada abierta).
+
+### `POST /v1/jornada/{id}/close` — cerrar jornada
+Headers: `Authorization` · `Idempotency-Key` (recomendado).
+Response `200`: el `jornadaDTO` con `status: "closed"` y `endedAt`. `404 not_found` si no hay jornada abierta propia con ese id.
+
+### `POST /v1/jornada/{id}/locations` — registrar ubicaciones (batch)
+Headers: `Authorization` · `Idempotency-Key` (recomendado).
+Request:
+```json
+{ "pings": [
+  { "lat": -34.60, "lng": -58.40, "accuracy": 8.0, "capturedAt": "2026-06-02T17:00:00Z" }
+] }
+```
+Response `201`: `{ "accepted": <n> }`.
+Errores: `400 invalid_request` (sin pings) · `404 not_found` (jornada ajena/inexistente) ·
+**`409 jornada_closed`** (la jornada está cerrada — no se aceptan ubicaciones).
+
 ## `GET /healthz`
 Liveness. `200 { "status": "ok" }`.
 

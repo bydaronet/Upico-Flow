@@ -57,6 +57,12 @@ func NewRouter(deps Deps) http.Handler {
 			r.Get("/photos/{photoId}", s.handleGetPhoto)
 			r.Post("/tickets/{id}/materials", s.handleAddMaterial)
 			r.Get("/tickets/{id}/materials", s.handleListMaterials)
+
+			// Sprint 3: jornada + geolocation (geo only with an open jornada).
+			r.Post("/jornada/open", s.handleOpenJornada)
+			r.Get("/jornada/current", s.handleCurrentJornada)
+			r.Post("/jornada/{id}/close", s.handleCloseJornada)
+			r.Post("/jornada/{id}/locations", s.handlePostLocations)
 		})
 	})
 
