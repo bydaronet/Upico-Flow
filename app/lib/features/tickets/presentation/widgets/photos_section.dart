@@ -85,10 +85,11 @@ class PhotosSection extends ConsumerWidget {
         .addPhoto(sourcePath: shot.path, kind: result.kind, caption: result.caption);
   }
 
-  Future<({String kind, String? caption})?> _askKindAndCaption(BuildContext context) {
+  Future<({String kind, String? caption})?> _askKindAndCaption(BuildContext context) async {
     String kind = 'general';
     final captionCtrl = TextEditingController();
-    return showModalBottomSheet<({String kind, String? caption})>(
+    try {
+      return await showModalBottomSheet<({String kind, String? caption})>(
       context: context,
       isScrollControlled: true,
       builder: (ctx) {
@@ -139,6 +140,9 @@ class PhotosSection extends ConsumerWidget {
         );
       },
     );
+    } finally {
+      captionCtrl.dispose();
+    }
   }
 }
 

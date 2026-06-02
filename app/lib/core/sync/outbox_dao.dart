@@ -32,6 +32,16 @@ class OutboxDao {
     return Sqflite.firstIntValue(rows) ?? 0;
   }
 
+  /// Pending items for one ticket — used to clear a ticket's "sin enviar" flag
+  /// only when ITS queue (not the whole outbox) has drained.
+  Future<int> pendingCountForTicket(String ticketId) async {
+    final rows = await _db.rawQuery(
+      "SELECT COUNT(*) AS c FROM outbox WHERE status = 'pending' AND ticket_id = ?",
+      [ticketId],
+    );
+    return Sqflite.firstIntValue(rows) ?? 0;
+  }
+
   Future<void> markDone(String id) async {
     await _db.update('outbox', {'status': 'done'},
         where: 'id = ?', whereArgs: [id]);

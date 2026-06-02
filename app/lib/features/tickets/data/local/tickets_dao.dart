@@ -31,8 +31,10 @@ class TicketsDao {
         ..remove('resolved_at');
       batch.insert('tickets', {...values, 'detail_cached_at': 0},
           conflictAlgorithm: ConflictAlgorithm.ignore);
-      // Update the columns the list DOES own, without clobbering detail fields.
-      batch.update('tickets', values, where: 'id = ?', whereArgs: [t.id]);
+      // Update the columns the list DOES own, without clobbering detail fields —
+      // and ONLY when there's no pending optimistic change, so a background list
+      // refresh can't revert a status the technician changed offline.
+      batch.update('tickets', values, where: 'id = ? AND has_pending = 0', whereArgs: [t.id]);
     }
     await batch.commit(noResult: true);
   }

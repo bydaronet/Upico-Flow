@@ -115,14 +115,21 @@ class MaterialsSection extends ConsumerWidget {
       ),
     );
 
-    if (ok != true) return;
-    final qty = double.tryParse(qtyCtrl.text.replaceAll(',', '.')) ?? 1;
-    await ref.read(ticketMaterialsControllerProvider(ticketId).notifier).addMaterial(
-          name: nameCtrl.text.trim(),
-          quantity: qty,
-          sku: skuCtrl.text.trim().isEmpty ? null : skuCtrl.text.trim(),
-          unit: unitCtrl.text.trim().isEmpty ? null : unitCtrl.text.trim(),
-        );
+    try {
+      if (ok != true) return;
+      final qty = double.tryParse(qtyCtrl.text.replaceAll(',', '.')) ?? 1;
+      await ref.read(ticketMaterialsControllerProvider(ticketId).notifier).addMaterial(
+            name: nameCtrl.text.trim(),
+            quantity: qty,
+            sku: skuCtrl.text.trim().isEmpty ? null : skuCtrl.text.trim(),
+            unit: unitCtrl.text.trim().isEmpty ? null : unitCtrl.text.trim(),
+          );
+    } finally {
+      nameCtrl.dispose();
+      skuCtrl.dispose();
+      qtyCtrl.dispose();
+      unitCtrl.dispose();
+    }
   }
 }
 

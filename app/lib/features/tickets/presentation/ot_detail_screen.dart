@@ -276,7 +276,10 @@ class _StatusSwitcher extends StatelessWidget {
       selected: <TicketStatus>{selected},
       onSelectionChanged: (set) {
         final next = set.first;
-        if (next != current) onChanged(next);
+        // Compare against the SHOWN selection, not the raw status: a ticket in a
+        // non-switchable state (esperando/cerrado) shows "Pendiente" selected, so
+        // tapping "Pendiente" must be a no-op — never silently reopen it.
+        if (next != selected) onChanged(next);
       },
       style: const ButtonStyle(
         visualDensity: VisualDensity.standard,

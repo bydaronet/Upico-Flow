@@ -138,6 +138,12 @@ class JornadaController extends Notifier<JornadaState> {
   }
 
   Future<void> _onPosition(String jornadaId, Position pos) async {
+    // A position that arrives after the shift closed (or switched) must not be
+    // recorded against a stale jornada — geo lives only in the OPEN shift.
+    final current = state.jornada;
+    if (current == null || !current.isOpen || current.id != jornadaId) {
+      return;
+    }
     await _repo.enqueueGeoPing(
       jornadaId: jornadaId,
       lat: pos.latitude,

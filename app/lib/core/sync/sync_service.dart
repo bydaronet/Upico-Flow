@@ -99,8 +99,11 @@ class SyncService {
             failed++;
             break;
           }
-          // A definitive rejection (4xx): this item will never succeed.
+          // A definitive rejection (4xx): this item will never succeed. Mark it
+          // dead AND clear the optimistic local row's pending flag so its "sin
+          // enviar" badge doesn't hang forever out of sync with the queue.
           await _outbox.markDead(item.id, _describe(e));
+          await _clearOptimisticRow(item);
           failed++;
           if (item.ticketId != null) touchedTickets.add(item.ticketId!);
         }
@@ -109,10 +112,10 @@ class SyncService {
       _running = false;
     }
 
-    // Clear the per-ticket pending flag once its queue is fully drained.
+    // Clear a ticket's pending flag once ITS OWN queue is drained (not the whole
+    // outbox — another ticket's pending photo must not keep this one flagged).
     for (final id in touchedTickets) {
-      final remaining = await _outbox.pendingCount();
-      if (remaining == 0) {
+      if (await _outbox.pendingCountForTicket(id) == 0) {
         await _tickets.clearPending(id);
       }
     }
@@ -163,6 +166,26 @@ class SyncService {
       case OutboxKind.unknown:
         // Unknown kind: drop it dead rather than loop forever.
         throw _definitive('unknown outbox kind');
+    }
+  }
+
+  /// Clears the pending flag on the local row a dead outbox item created, so its
+  /// "sin enviar" badge doesn't linger after the item left the queue.
+  Future<void> _clearOptimisticRow(OutboxItem item) async {
+    switch (item.kind) {
+      case OutboxKind.ticketComment:
+        await _tickets.confirmComment(item.id, null);
+      case OutboxKind.ticketPhoto:
+        await _media.confirmPhoto(item.id);
+      case OutboxKind.ticketMaterial:
+        await _media.confirmMaterial(item.id, null);
+      case OutboxKind.geoPing:
+        await _jornada.confirmGeoPings(item.id);
+      case OutboxKind.ticketPatch:
+      case OutboxKind.jornadaOpen:
+      case OutboxKind.jornadaClose:
+      case OutboxKind.unknown:
+        break;
     }
   }
 
