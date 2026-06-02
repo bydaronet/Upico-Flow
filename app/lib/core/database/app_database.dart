@@ -1,6 +1,6 @@
-import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
+
+import 'db_factory.dart';
 
 /// Owns the on-device SQLite database that powers the offline-first engine.
 ///
@@ -22,11 +22,10 @@ class AppDatabase {
   static const String _fileName = 'upico_flow.db';
 
   /// Opens (creating/migrating as needed) the database. Call once at startup.
+  /// The platform-specific open lives in [openAppDatabase] (native file vs web).
   static Future<AppDatabase> open() async {
-    final dir = await getApplicationDocumentsDirectory();
-    final path = p.join(dir.path, _fileName);
-    final db = await openDatabase(
-      path,
+    final db = await openAppDatabase(
+      fileName: _fileName,
       version: _schemaVersion,
       onConfigure: (d) => d.execute('PRAGMA foreign_keys = ON'),
       onCreate: (d, version) async {

@@ -22,6 +22,7 @@ type Deps struct {
 	Upico          *upico.Client
 	Blob           storage.BlobStore
 	MaxUploadBytes int64
+	CORSOrigins    string
 }
 
 // Server bundles dependencies and exposes the chi router.
@@ -37,6 +38,7 @@ func NewRouter(deps Deps) http.Handler {
 	r.Use(middleware.RequestID)
 	r.Use(middleware.RealIP)
 	r.Use(middleware.Recoverer)
+	r.Use(corsMiddleware(deps.CORSOrigins))
 
 	r.Get("/healthz", s.handleHealthz)
 

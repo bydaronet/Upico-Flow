@@ -80,6 +80,7 @@ func run() error {
 		Upico:          v4Client,
 		Blob:           blob,
 		MaxUploadBytes: cfg.MaxUploadBytes,
+		CORSOrigins:    cfg.CORSAllowedOrigins,
 	})
 
 	// v5 Company Brain ingest worker (Sprint 4). Disabled when V5_BASE_URL is

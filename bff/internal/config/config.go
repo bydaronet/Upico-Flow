@@ -44,6 +44,9 @@ type Config struct {
 	V5IngestPath string
 	// V5IngestInterval is how often the ingest worker drains pending events.
 	V5IngestInterval time.Duration
+	// CORSAllowedOrigins is the comma-separated allow-list for the web app
+	// (Flutter Web). "*" (default) allows any origin — fine for dev.
+	CORSAllowedOrigins string
 }
 
 // Load reads configuration from the environment and validates it. It returns a
@@ -109,6 +112,8 @@ func Load() (*Config, error) {
 		errs = append(errs, fmt.Sprintf("V5_INGEST_INTERVAL: %v", err))
 	}
 
+	corsOrigins := getDefault("CORS_ALLOWED_ORIGINS", "*")
+
 	if len(errs) > 0 {
 		return nil, fmt.Errorf("invalid configuration:\n  - %s", strings.Join(errs, "\n  - "))
 	}
@@ -126,8 +131,9 @@ func Load() (*Config, error) {
 		MaxUploadBytes:   maxUpload,
 		V5BaseURL:        v5BaseURL,
 		V5APIKey:         v5APIKey,
-		V5IngestPath:     v5Path,
-		V5IngestInterval: v5Interval,
+		V5IngestPath:       v5Path,
+		V5IngestInterval:   v5Interval,
+		CORSAllowedOrigins: corsOrigins,
 	}, nil
 }
 

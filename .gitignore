@@ -18,6 +18,14 @@ app/.dart_tool/
 app/.flutter-plugins
 app/.flutter-plugins-dependencies
 app/build/
+# Generated platform scaffolding (run `flutter create .` locally). The web demo
+# build regenerates web/ and copies sqlite3.wasm/sqflite_sw.js via the setup step.
+app/web/
+app/android/
+app/ios/
+app/linux/
+app/macos/
+app/windows/
 app/.idea/
 app/ios/Pods/
 app/ios/.symlinks/
@@ -40,3 +48,5 @@ Thumbs.db
 # ----- Local toolchain helpers (no commitear) -----
 .docker-ca/
 bff/uploads/
+.gstack/
+app/.metadata

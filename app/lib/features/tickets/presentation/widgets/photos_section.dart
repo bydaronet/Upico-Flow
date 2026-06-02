@@ -1,9 +1,8 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../../../../core/platform/photo_storage.dart';
 import '../../application/ticket_media_controllers.dart';
 import '../../data/media_repository.dart';
 import '../../domain/ticket_photo.dart';
@@ -183,9 +182,9 @@ class _Thumb extends ConsumerWidget {
   }
 
   Widget _image(WidgetRef ref) {
-    // Pending shots render from the local file; synced ones stream from the BFF.
+    // Pending shots render from the local capture; synced ones stream from BFF.
     if (photo.pending && photo.localPath != null) {
-      return Image.file(File(photo.localPath!), fit: BoxFit.cover);
+      return localPhotoThumb(photo.localPath!);
     }
     if (photo.url != null) {
       final bytes = ref.watch(photoBytesProvider(photo.url!));

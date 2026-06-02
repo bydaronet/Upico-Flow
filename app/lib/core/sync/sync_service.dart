@@ -1,5 +1,6 @@
-import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:cross_file/cross_file.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http_parser/http_parser.dart';
@@ -193,19 +194,26 @@ class SyncService {
         headers: <String, dynamic>{'Idempotency-Key': item.idempotencyKey},
       );
 
-  /// Uploads a queued photo as multipart/form-data. A missing local file is a
-  /// definitive failure (the capture is gone) → marked dead, not retried.
+  /// Uploads a queued photo as multipart/form-data. Reading the bytes via XFile
+  /// works on every platform (a real file on mobile, a blob URL on web); an
+  /// unreadable source is a definitive failure → marked dead, not retried.
   Future<void> _dispatchPhoto(OutboxItem item) async {
     final localPath = item.payload['localPath'] as String?;
-    if (localPath == null || !File(localPath).existsSync()) {
-      throw _definitive('photo file missing');
+    if (localPath == null) {
+      throw _definitive('photo path missing');
+    }
+    final Uint8List bytes;
+    try {
+      bytes = await XFile(localPath).readAsBytes();
+    } catch (_) {
+      throw _definitive('photo file unreadable');
     }
     final form = FormData.fromMap(<String, dynamic>{
       'kind': item.payload['kind'] ?? 'general',
       if (item.payload['caption'] != null) 'caption': item.payload['caption'],
-      'file': await MultipartFile.fromFile(
-        localPath,
-        filename: p.basename(localPath),
+      'file': MultipartFile.fromBytes(
+        bytes,
+        filename: _photoFilename(localPath),
         contentType: _mediaTypeFor(localPath),
       ),
     });
@@ -233,6 +241,14 @@ class SyncService {
         response: Response(requestOptions: RequestOptions(path: '/'), statusCode: 400),
         message: message,
       );
+
+  /// A sensible upload filename: the basename when it has an image extension
+  /// (mobile file path), else a default (web blob URLs carry no extension).
+  String _photoFilename(String path) {
+    final ext = p.extension(path).toLowerCase();
+    const known = ['.jpg', '.jpeg', '.png', '.webp', '.heic'];
+    return known.contains(ext) ? p.basename(path) : 'photo.jpg';
+  }
 
   MediaType _mediaTypeFor(String path) {
     switch (p.extension(path).toLowerCase()) {

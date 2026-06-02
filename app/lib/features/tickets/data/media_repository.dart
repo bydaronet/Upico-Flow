@@ -1,13 +1,11 @@
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../core/network/dio_client.dart';
+import '../../../core/platform/photo_storage.dart';
 import '../../../core/sync/outbox_dao.dart';
 import '../../../core/sync/outbox_item.dart';
 import '../../../core/sync/sync_service.dart';
@@ -78,7 +76,7 @@ class MediaRepository {
     required String kind,
     String? caption,
   }) async {
-    final stored = await _persistCapture(sourcePath);
+    final stored = await persistCapturedPhoto(sourcePath);
     final outboxId = _uuid.v4();
     await _dao.insertPendingPhoto(
       ticketId: ticketId,
@@ -99,18 +97,6 @@ class MediaRepository {
       idempotencyKey: outboxId,
       createdAt: DateTime.now(),
     ));
-  }
-
-  Future<String> _persistCapture(String sourcePath) async {
-    final dir = await getApplicationDocumentsDirectory();
-    final photosDir = Directory(p.join(dir.path, 'photos'));
-    if (!photosDir.existsSync()) {
-      photosDir.createSync(recursive: true);
-    }
-    final ext = p.extension(sourcePath).isNotEmpty ? p.extension(sourcePath) : '.jpg';
-    final dest = p.join(photosDir.path, '${_uuid.v4()}$ext');
-    await File(sourcePath).copy(dest);
-    return dest;
   }
 
   // --- Materials ---
