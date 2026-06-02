@@ -24,14 +24,16 @@ RUN CGO_ENABLED=0 GOOS=linux go build -o /out/mockv4 ./cmd/mockv4
 
 # ---- BFF server image ----
 FROM alpine:3.20 AS server
-RUN apk add --no-cache ca-certificates
+# Copy the CA bundle from the build image instead of `apk add ca-certificates`:
+# no network at this stage (works behind a TLS-intercepting proxy) and faster.
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /out/server /usr/local/bin/server
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/server"]
 
 # ---- mock v4 image ----
 FROM alpine:3.20 AS mockv4
-RUN apk add --no-cache ca-certificates
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /out/mockv4 /usr/local/bin/mockv4
 EXPOSE 8081
 ENTRYPOINT ["/usr/local/bin/mockv4"]
