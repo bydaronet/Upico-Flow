@@ -50,8 +50,16 @@ services:
       BFF_CRED_KEY: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
       UPICO_V4_BASE_URL: "http://mockv4:8081"
       V4_SESSION_TTL: "24h"
+      # Sprint 2: where ticket photos are stored (mounted volume below).
+      UPLOAD_DIR: "/data/uploads"
+      # Sprint 4: leave V5_BASE_URL empty to disable ingestion (events queue).
+      V5_BASE_URL: ""
+      V5_INGEST_PATH: "/api/v1/ingest"
+      V5_INGEST_INTERVAL: "30s"
     ports:
       - "8080:8080"
+    volumes:
+      - uploads:/data/uploads
     depends_on:
       postgres:
         condition: service_healthy
@@ -60,3 +68,4 @@ services:
 
 volumes:
   pgdata:
+  uploads:

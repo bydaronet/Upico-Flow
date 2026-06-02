@@ -110,12 +110,14 @@ lib/
     storage/token_storage.dart    # secure_storage: access/refresh
     network/dio_client.dart       # dio + AuthInterceptor (bearer + refresh single-flight)
     router/app_router.dart        # go_router: auth + splash + /tickets/:id
-    database/                     # sqflite: AppDatabase (esquema versionado) + provider
+    database/                     # sqflite: AppDatabase (esquema versionado v1-v3) + provider
     connectivity/                 # connectivity_plus → online/offline
-    sync/                         # outbox (item/dao) + SyncService + SyncController
+    sync/                         # outbox (item/dao) + SyncService (tickets/fotos/materiales/geo) + SyncController
+    geo/                          # GeoTracker (Geolocator, solo con jornada abierta)
   features/
     auth/      (data / domain / application / presentation)
-    tickets/   (data[/local dao] / domain / application / presentation)
+    tickets/   (data[/local dao] / domain / application / presentation) — OT, comentarios, fotos, materiales
+    jornada/   (data / domain / application / presentation) — abrir/cerrar + geo
   shared/
     widgets/status_chip.dart      # chip de estado alto contraste + badge de prioridad
     widgets/sync_banner.dart      # banner de estado del motor offline

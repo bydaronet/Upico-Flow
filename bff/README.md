@@ -1,7 +1,13 @@
-# Upico-Flow BFF (Sprint 0)
+# Upico-Flow BFF (Sprints 0–4)
 
 Backend-for-frontend in Go for **Upico-Flow** — the offline-first field-tech app for an ISP.
-Sprint 0 scope: **auth (JWT + rotating refresh) + a tickets proxy** in front of the UPICO v4 ERP.
+
+- **S0**: auth (JWT + rotating refresh) + tickets proxy in front of the UPICO v4 ERP.
+- **S1**: OT detail, status change via **read-modify-write** (v4's PATCH is full-overwrite), comments,
+  and **idempotency keys** so the app's offline outbox can retry safely.
+- **S2**: ticket **photos** (multipart, stored on disk) + **materials** — both live in the BFF, linked by `ticket_id`.
+- **S3**: **jornada** (work shift) + **geolocation** — pings accepted only against an open, consented shift.
+- **S4**: **ingestion** of field communication (comments) into the v5 "Company Brain" via a background worker.
 
 The mobile app speaks **only JWT** with this BFF. The BFF translates JWT ↔ the v4
 `upico_session` cookie (+ `X-Tenant-ID`) and performs a **transparent re-login** to v4 when
@@ -15,18 +21,21 @@ Module path: `github.com/bydaronet/upico-flow/bff` · Go **1.23**.
 
 ```
 bff/
-  cmd/server/main.go          # BFF entrypoint: config, db pool, migrations, router, graceful shutdown
-  cmd/mockv4/main.go          # standalone mock of UPICO v4 (port 8081) for local dev
+  cmd/server/main.go          # entrypoint: config, db pool, migrations, router, ingest worker, graceful shutdown
+  cmd/mockv4/main.go          # standalone mock of UPICO v4 (8081): login, tickets, detail, PATCH (full-overwrite), comments
   internal/config/            # env load + validation (stdlib only)
-  internal/store/             # pgxpool, embed.FS migration runner, repos (users, v4_sessions, refresh_tokens)
+  internal/store/             # pgxpool, embed.FS migration runner (advisory-locked), all repos
   internal/crypto/            # AES-256-GCM seal/open for v4 passwords at rest
   internal/auth/              # access JWT (HS256) + rotating refresh tokens with reuse detection
   internal/upico/             # v4 HTTP client: X-Tenant-ID + cookie; 401 -> one transparent re-login
   internal/session/           # per-user v4 session manager (singleflight re-login, persisted to DB)
-  internal/httpapi/           # chi router, handlers, JWT middleware, JSON error envelope
-  migrations/0001_init.sql    # schema (embedded)
+  internal/storage/           # disk blob store for photos (path-traversal safe)   [S2]
+  internal/v5/                # v5 "Company Brain" ingest client (push-only; disabled if unconfigured) [S4]
+  internal/ingest/            # background worker draining ingest_events to v5     [S4]
+  internal/httpapi/           # chi router, handlers (tickets/photos/materials/jornada), JWT mw, idempotency, error envelope
+  migrations/000{1..5}_*.sql  # schema (embedded): init, idempotency, photos+materials, jornada+geo, ingest
   Dockerfile                  # multi-stage; targets `server` and `mockv4`
-  docker-compose.yml          # postgres + mockv4 + bff
+  docker-compose.yml          # postgres + mockv4 + bff (+ uploads volume)
   .env.example                # documented env
 ```
 
@@ -46,6 +55,12 @@ Copy `.env.example` → `.env` and fill real secrets. **Never commit a real `.en
 | `BFF_CRED_KEY`      | base64 of **exactly 32 bytes**                                | AES-256 key for v4 passwords at rest. Generate: `openssl rand -base64 32`. The sample in `.env.example` is 32 zero bytes — **DEV ONLY, regenerate**. |
 | `UPICO_V4_BASE_URL` | `http://mockv4:8081`                                          | Base URL of UPICO v4 (the mock in dev). |
 | `V4_SESSION_TTL`    | `24h`                                                         | Assumed cookie lifetime when v4 omits an explicit expiry. |
+| `UPLOAD_DIR`        | `uploads`                                                     | **S2** filesystem root for ticket photos. |
+| `MAX_UPLOAD_BYTES`  | `10485760`                                                    | **S2** max single-photo upload (10 MiB default). |
+| `V5_BASE_URL`       | *(empty)*                                                     | **S4** v5 ingest base URL. Empty = ingestion disabled (events queue as `pending`). |
+| `V5_API_KEY`        | *(empty)*                                                     | **S4** bearer key for v5 ingestion (optional). |
+| `V5_INGEST_PATH`    | `/api/v1/ingest`                                              | **S4** v5 ingest endpoint path. |
+| `V5_INGEST_INTERVAL`| `30s`                                                         | **S4** how often the worker drains pending events. |
 
 ---
 
@@ -142,14 +157,30 @@ curl -s http://localhost:8080/healthz | jq
 
 ---
 
-## API surface (Sprint 0)
+## API surface (Sprints 0–4)
 
-| Method | Path                | Auth        | Purpose |
-|--------|---------------------|-------------|---------|
-| POST   | `/v1/auth/login`    | none        | Login via v4; returns access JWT + refresh + user. |
-| POST   | `/v1/auth/refresh`  | none        | Rotate the token pair (reuse → chain revoke). |
-| GET    | `/v1/tickets`       | Bearer JWT  | "My OTs" — proxied to v4 `GET /api/v1/tickets?assignedTo=…`. |
-| GET    | `/healthz`          | none        | Liveness `{ "status": "ok" }`. |
+| Method | Path                              | Auth       | Purpose |
+|--------|-----------------------------------|------------|---------|
+| POST   | `/v1/auth/login`                  | none       | Login via v4; returns access JWT + refresh + user. |
+| POST   | `/v1/auth/refresh`                | none       | Rotate the token pair (reuse → chain revoke). |
+| GET    | `/v1/tickets`                     | Bearer     | "My OTs" — proxied to v4 `?assignedTo=…`. |
+| GET    | `/v1/tickets/{id}`                | Bearer     | **S1** OT detail (+ comments). |
+| PATCH  | `/v1/tickets/{id}`                | Bearer     | **S1** change status/fields via read-modify-write. |
+| POST   | `/v1/tickets/{id}/comments`       | Bearer     | **S1** add a comment (also queues v5 ingestion — S4). |
+| POST   | `/v1/tickets/{id}/photos`         | Bearer     | **S2** upload a photo (multipart). |
+| GET    | `/v1/tickets/{id}/photos`         | Bearer     | **S2** list photo metadata. |
+| GET    | `/v1/photos/{photoId}`            | Bearer     | **S2** download photo bytes. |
+| POST   | `/v1/tickets/{id}/materials`      | Bearer     | **S2** add a material. |
+| GET    | `/v1/tickets/{id}/materials`      | Bearer     | **S2** list materials. |
+| POST   | `/v1/jornada/open`                | Bearer     | **S3** open a shift (consent required). |
+| GET    | `/v1/jornada/current`             | Bearer     | **S3** current open shift or null. |
+| POST   | `/v1/jornada/{id}/close`          | Bearer     | **S3** close a shift. |
+| POST   | `/v1/jornada/{id}/locations`      | Bearer     | **S3** geo pings (only if shift is open). |
+| GET    | `/healthz`                        | none       | Liveness `{ "status": "ok" }`. |
+
+Mutations (`PATCH`/`POST`) accept an **`Idempotency-Key`** header; the BFF replays the stored
+response on a retry (`Idempotent-Replayed: true`). **S4** ingestion has no app-facing endpoint —
+comments are queued and pushed to v5 by a background worker.
 
 Errors are JSON `{ "error": { "code": "...", "message": "..." } }` per `docs/API_CONTRACT.md`.
 
