@@ -243,6 +243,11 @@ func (s *Server) handleAddComment(w http.ResponseWriter, r *http.Request) {
 	if obj, perr := extractObject(raw); perr == nil {
 		remapComment(obj, &vc)
 	}
+
+	// Sprint 4: queue this field communication for ingestion into v5. Best-effort
+	// — a failure here must never fail the comment the technician just posted.
+	s.enqueueCommentIngest(ctx, userID, id, req.Body, req.IsInternal, vc.ID)
+
 	s.finishMutation(w, r, userID, key, http.StatusCreated, commentDTO{
 		ID:         vc.ID,
 		Body:       vc.Body,

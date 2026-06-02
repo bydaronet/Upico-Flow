@@ -17,10 +17,12 @@ import (
 	"github.com/bydaronet/upico-flow/bff/internal/config"
 	"github.com/bydaronet/upico-flow/bff/internal/crypto"
 	"github.com/bydaronet/upico-flow/bff/internal/httpapi"
+	"github.com/bydaronet/upico-flow/bff/internal/ingest"
 	"github.com/bydaronet/upico-flow/bff/internal/session"
 	"github.com/bydaronet/upico-flow/bff/internal/storage"
 	"github.com/bydaronet/upico-flow/bff/internal/store"
 	"github.com/bydaronet/upico-flow/bff/internal/upico"
+	"github.com/bydaronet/upico-flow/bff/internal/v5"
 )
 
 func main() {
@@ -79,6 +81,14 @@ func run() error {
 		Blob:           blob,
 		MaxUploadBytes: cfg.MaxUploadBytes,
 	})
+
+	// v5 Company Brain ingest worker (Sprint 4). Disabled when V5_BASE_URL is
+	// empty; events queue until it's configured.
+	v5Client := v5.NewClient(cfg.V5BaseURL, cfg.V5APIKey, cfg.V5IngestPath, &http.Client{Timeout: 15 * time.Second})
+	ingestWorker := ingest.NewWorker(db.Ingest, v5Client, 50, cfg.V5IngestInterval)
+	workerCtx, cancelWorker := context.WithCancel(context.Background())
+	defer cancelWorker()
+	go ingestWorker.Start(workerCtx)
 
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,

@@ -11,13 +11,34 @@ import (
 	"github.com/bydaronet/upico-flow/bff/migrations"
 )
 
+// migrateLockKey is a fixed key for the session-level advisory lock that
+// serializes migration runs. Two BFF instances (or two test packages) starting
+// against the same DB would otherwise race on CREATE EXTENSION/TABLE; the lock
+// makes exactly one run at a time — the rest block, then find everything
+// already applied and no-op.
+const migrateLockKey int64 = 0x755049434F464C0 // "UPICOFL"
+
 // Migrate applies every embedded migration not yet recorded in
 // schema_migrations. Each migration runs inside its own transaction; a failure
 // rolls that migration back and aborts the run. The schema_migrations table is
 // created on first run (it's defined in 0001 but we also ensure it here so the
 // "already applied?" query never fails on a fresh DB).
+//
+// The whole run is guarded by a Postgres advisory lock so concurrent callers
+// can't race each other on a fresh database.
 func Migrate(ctx context.Context, s *Store) error {
 	pool := s.pool
+
+	// Hold the advisory lock on one dedicated connection for the whole run.
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		return fmt.Errorf("migrate: acquire conn: %w", err)
+	}
+	defer conn.Release()
+	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock($1)`, migrateLockKey); err != nil {
+		return fmt.Errorf("migrate: acquire advisory lock: %w", err)
+	}
+	defer func() { _, _ = conn.Exec(ctx, `SELECT pg_advisory_unlock($1)`, migrateLockKey) }()
 
 	// Ensure the bookkeeping table exists before we query it.
 	if _, err := pool.Exec(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (

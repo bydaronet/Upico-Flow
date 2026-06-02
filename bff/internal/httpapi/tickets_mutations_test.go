@@ -269,6 +269,11 @@ func TestPatchTicketReadModifyWrite(t *testing.T) {
 		t.Fatalf("comment status = %d, body=%s", rrc.Code, rrc.Body.String())
 	}
 
+	// Sprint 4: the comment should have been queued for v5 ingestion.
+	if n, _ := db.Ingest.CountByStatus(ctx, "pending"); n < 1 {
+		t.Fatalf("expected comment to enqueue an ingest event, pending=%d", n)
+	}
+
 	rrd := httptest.NewRecorder()
 	reqd := httptest.NewRequest(http.MethodGet, "/v1/tickets/T-1024", nil)
 	reqd.Header.Set("Authorization", "Bearer "+access)

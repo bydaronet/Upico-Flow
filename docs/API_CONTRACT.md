@@ -189,6 +189,12 @@ Response `201`: `{ "accepted": <n> }`.
 Errores: `400 invalid_request` (sin pings) · `404 not_found` (jornada ajena/inexistente) ·
 **`409 jornada_closed`** (la jornada está cerrada — no se aceptan ubicaciones).
 
+## Ingesta a v5 "Company Brain" (Sprint 4) — interna, sin endpoint app-facing
+No hay endpoint nuevo para la app. Al crear un comentario (`POST /v1/tickets/{id}/comments`),
+el BFF además **encola** esa comunicación de campo en `ingest_events` y un worker en background la
+empuja a v5 (RAG/pgvector), reintentando ante fallos. Si `V5_BASE_URL` está vacío, los eventos
+quedan `pending` hasta configurarlo. La app no cambia.
+
 ## `GET /healthz`
 Liveness. `200 { "status": "ok" }`.
 

@@ -21,6 +21,7 @@ type Store struct {
 	Materials     *MaterialRepo
 	Jornadas      *JornadaRepo
 	Geo           *GeoRepo
+	Ingest        *IngestRepo
 }
 
 // New opens a pgxpool against databaseURL and pings it.
@@ -53,6 +54,7 @@ func New(ctx context.Context, databaseURL string) (*Store, error) {
 	s.Materials = &MaterialRepo{pool: pool}
 	s.Jornadas = &JornadaRepo{pool: pool}
 	s.Geo = &GeoRepo{pool: pool}
+	s.Ingest = &IngestRepo{pool: pool}
 	return s, nil
 }
 

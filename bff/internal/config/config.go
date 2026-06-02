@@ -35,6 +35,15 @@ type Config struct {
 	UploadDir string
 	// MaxUploadBytes caps a single photo upload.
 	MaxUploadBytes int64
+	// V5BaseURL is the base URL of the v5 Company Brain ingest API (Sprint 4).
+	// Empty disables ingestion (events queue until configured).
+	V5BaseURL string
+	// V5APIKey is the bearer key for v5 ingestion (optional).
+	V5APIKey string
+	// V5IngestPath is the ingest endpoint path on v5.
+	V5IngestPath string
+	// V5IngestInterval is how often the ingest worker drains pending events.
+	V5IngestInterval time.Duration
 }
 
 // Load reads configuration from the environment and validates it. It returns a
@@ -92,6 +101,14 @@ func Load() (*Config, error) {
 	uploadDir := getDefault("UPLOAD_DIR", "uploads")
 	maxUpload := parseInt64Default("MAX_UPLOAD_BYTES", 10*1024*1024) // 10 MiB
 
+	v5BaseURL := strings.TrimRight(os.Getenv("V5_BASE_URL"), "/")
+	v5APIKey := os.Getenv("V5_API_KEY")
+	v5Path := getDefault("V5_INGEST_PATH", "/api/v1/ingest")
+	v5Interval, err := parseDurationDefault("V5_INGEST_INTERVAL", 30*time.Second)
+	if err != nil {
+		errs = append(errs, fmt.Sprintf("V5_INGEST_INTERVAL: %v", err))
+	}
+
 	if len(errs) > 0 {
 		return nil, fmt.Errorf("invalid configuration:\n  - %s", strings.Join(errs, "\n  - "))
 	}
@@ -105,8 +122,12 @@ func Load() (*Config, error) {
 		CredKey:         credKey,
 		UpicoV4BaseURL:  v4BaseURL,
 		V4SessionTTL:    v4SessionTTL,
-		UploadDir:       uploadDir,
-		MaxUploadBytes:  maxUpload,
+		UploadDir:        uploadDir,
+		MaxUploadBytes:   maxUpload,
+		V5BaseURL:        v5BaseURL,
+		V5APIKey:         v5APIKey,
+		V5IngestPath:     v5Path,
+		V5IngestInterval: v5Interval,
 	}, nil
 }
 
