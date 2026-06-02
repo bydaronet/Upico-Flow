@@ -29,17 +29,20 @@ con el ERP **UPICO**. Offline-first: el técnico trabaja sin señal y sincroniza
 9. Antes de integrar contra una instancia real de v4, asegurarse de que tenga aplicadas todas las
    `bff/migrations/000*.sql`.
 
-## ⚠️ Gotcha crítico de v4 — PATCH de tickets
-`PATCH /api/v1/tickets/{id}` **NO es parcial**: pisa TODAS las columnas con lo que se mande.
-Si el BFF manda solo `{"status":"resuelto"}`, borra título/cliente/categoría/etc.
-**Solución obligatoria en el BFF: read-modify-write** (GET el ticket → mergear el cambio → PATCH el objeto completo).
-Detalle en [`docs/UPICO_V4.md`](docs/UPICO_V4.md).
+## PATCH de tickets — ✅ ahora parcial (antes era el gotcha crítico)
+`PATCH /api/v1/tickets/{id}` **era full-overwrite** (pisaba TODAS las columnas). **Se cambió v4** a un
+**PATCH PARCIAL real (COALESCE)**: solo se pisan los campos enviados. El BFF **forwarda el cambio
+parcial directo** (snake_case), **ya no hace read-modify-write**. Además v4 quedó en **snake_case** en
+la superficie Flow, comentarios usan `content`, y los enums inválidos dan **400**.
+Detalle y evidencia: [`docs/UPICO_V4_FLOW_CAMBIOS.md`](docs/UPICO_V4_FLOW_CAMBIOS.md) y
+[`docs/UPICO_V4_V5_CONTRATO_REAL.md`](docs/UPICO_V4_V5_CONTRATO_REAL.md).
 
 ## Contrato v4 (resumen — detalle en docs/UPICO_V4.md)
 Todo bajo `/api/v1`, con cookie `upico_session` + `X-Tenant-ID`:
 - `POST /auth/login` → setea `upico_session`
 - `GET /tickets?assignedTo=<userId>&status=&category=&priority=&customerId=&search=&page=&limit=`
-- `GET /tickets/{id}` · `POST /tickets` · `PATCH /tickets/{id}` (¡full-overwrite!) · `POST /tickets/{id}/comments` · `GET /tickets/stats`
+- `GET /tickets/{id}` · `POST /tickets` · `PATCH /tickets/{id}` (parcial/COALESCE) · `POST /tickets/{id}/comments` (campo `content`) · `GET /tickets/stats`
+- Casing: requests y responses en **snake_case** en la superficie Flow (tickets/comments/customers). Login anida el perfil en `user`.
 - OT: `status` {abierto, en_progreso, esperando, resuelto, cerrado} · `category` {instalacion, averia, corte, reconexion, mantenimiento, reclamo, consulta, general} · `priority` {baja, media, alta, urgente}
 
 ## Convenciones

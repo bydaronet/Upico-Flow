@@ -10,19 +10,23 @@ import (
 // enqueueCommentIngest records a comment as field communication to be pushed to
 // the v5 Company Brain by the background worker. Best-effort: any failure is
 // swallowed so it can never affect the comment the technician just posted.
+//
+// The stored payload is exactly v5's ingest body
+// (docs/UPICO_V4_V5_CONTRATO_REAL.md §9.2): conv_id groups the OT thread,
+// source_msg_id is the dedup key (the v4 comment id), raw is the text. We need a
+// stable source_msg_id, so we skip ingestion if v4 didn't return the comment id.
 func (s *Server) enqueueCommentIngest(ctx context.Context, userID, ticketID, body string, isInternal bool, commentID string) {
-	if s.deps.Store == nil || s.deps.Store.Ingest == nil {
+	if s.deps.Store == nil || s.deps.Store.Ingest == nil || commentID == "" {
 		return
 	}
 	tenant := tenantFromCtx(ctx)
 	payload, err := json.Marshal(map[string]any{
-		"source":     "comment",
-		"tenantId":   tenant,
-		"ticketId":   ticketID,
-		"commentId":  commentID,
-		"authorId":   userID,
-		"body":       body,
-		"isInternal": isInternal,
+		"tenant":        tenant, // ignored by v5 (it uses X-Tenant-ID); sent for clarity
+		"source":        "soporte-campo",
+		"lobe":          "terreno", // field technicians → "terreno" lobe
+		"conv_id":       "ticket-" + ticketID,
+		"source_msg_id": commentID, // v4 comment id → idempotency key
+		"raw":           body,
 	})
 	if err != nil {
 		return

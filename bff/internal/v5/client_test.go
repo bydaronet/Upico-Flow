@@ -20,11 +20,12 @@ func TestClientDisabledWhenNoBaseURL(t *testing.T) {
 }
 
 func TestClientIngestPostsPayload(t *testing.T) {
-	var gotTenant, gotAuth string
+	var gotTenant, gotAuth, gotSecret string
 	var gotBody []byte
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotTenant = r.Header.Get("X-Tenant-ID")
 		gotAuth = r.Header.Get("Authorization")
+		gotSecret = r.Header.Get("X-Brain-Secret")
 		gotBody, _ = io.ReadAll(r.Body)
 		w.WriteHeader(http.StatusAccepted)
 	}))
@@ -34,12 +35,15 @@ func TestClientIngestPostsPayload(t *testing.T) {
 	if !c.Enabled() {
 		t.Fatal("client with baseURL should be enabled")
 	}
-	payload := []byte(`{"source":"comment","body":"hola"}`)
+	payload := []byte(`{"conv_id":"ticket-1","source_msg_id":"c1","raw":"hola"}`)
 	if err := c.Ingest(context.Background(), "isp-norte", payload); err != nil {
 		t.Fatalf("Ingest: %v", err)
 	}
 	if gotTenant != "isp-norte" {
 		t.Fatalf("tenant header = %q", gotTenant)
+	}
+	if gotSecret != "secret-key" {
+		t.Fatalf("X-Brain-Secret header = %q", gotSecret)
 	}
 	if gotAuth != "Bearer secret-key" {
 		t.Fatalf("auth header = %q", gotAuth)

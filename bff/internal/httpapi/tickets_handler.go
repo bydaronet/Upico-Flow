@@ -27,14 +27,14 @@ type v4Ticket struct {
 	CreatedAt     string `json:"created_at"`
 }
 
-// v4TicketsEnvelope is the response shape we assume v4 returns for the list
-// endpoint. Documented assumption: v4 wraps the array under "data" with
-// pagination metadata. The mock implements this exact envelope.
+// v4TicketsEnvelope is the response shape v4 returns for the list endpoint
+// (confirmed, docs/UPICO_V4_V5_CONTRATO_REAL.md §2.2): the array is under
+// "tickets" with total/page/limit siblings.
 type v4TicketsEnvelope struct {
-	Data  []v4Ticket `json:"data"`
-	Page  int        `json:"page"`
-	Limit int        `json:"limit"`
-	Total int        `json:"total"`
+	Tickets []v4Ticket `json:"tickets"`
+	Page    int        `json:"page"`
+	Limit   int        `json:"limit"`
+	Total   int        `json:"total"`
 }
 
 // ticketDTO is the camelCase shape returned to the app (per API_CONTRACT.md).
@@ -58,8 +58,18 @@ type ticketsResponse struct {
 	Total int         `json:"total"`
 }
 
-// allowedTicketParams are the query params passed straight through to v4.
-var allowedTicketParams = []string{"status", "category", "priority", "customerId", "search", "page", "limit"}
+// ticketParamMap maps the app-facing (camelCase) query param to v4's expected
+// param name. v4 uses snake_case for assigned_to/customer_id; the rest are the
+// same single word. (docs/UPICO_V4_V5_CONTRATO_REAL.md §2.1)
+var ticketParamMap = map[string]string{
+	"status":     "status",
+	"category":   "category",
+	"priority":   "priority",
+	"customerId": "customer_id",
+	"search":     "search",
+	"page":       "page",
+	"limit":      "limit",
+}
 
 func (s *Server) handleListTickets(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
@@ -72,12 +82,12 @@ func (s *Server) handleListTickets(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Build the v4 query: always assignedTo=<v4_user_id> + allowed passthrough.
+	// Build the v4 query: always assigned_to=<v4_user_id> + mapped passthrough.
 	q := url.Values{}
-	q.Set("assignedTo", u.V4UserID)
-	for _, key := range allowedTicketParams {
-		if v := r.URL.Query().Get(key); v != "" {
-			q.Set(key, v)
+	q.Set("assigned_to", u.V4UserID)
+	for appKey, v4Key := range ticketParamMap {
+		if v := r.URL.Query().Get(appKey); v != "" {
+			q.Set(v4Key, v)
 		}
 	}
 
@@ -109,8 +119,8 @@ func (s *Server) handleListTickets(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	items := make([]ticketDTO, 0, len(env.Data))
-	for _, t := range env.Data {
+	items := make([]ticketDTO, 0, len(env.Tickets))
+	for _, t := range env.Tickets {
 		items = append(items, ticketDTO{
 			ID:            t.ID,
 			Title:         t.Title,

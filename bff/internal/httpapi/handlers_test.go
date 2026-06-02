@@ -36,8 +36,8 @@ func newMockV4(t *testing.T) *httptest.Server {
 		cookie := "cookie-" + time.Now().Format("150405.000000000")
 		valid[cookie] = true
 		http.SetCookie(w, &http.Cookie{Name: "upico_session", Value: cookie, Path: "/"})
-		_ = json.NewEncoder(w).Encode(map[string]string{
-			"userId": "u-1", "name": "Juan Pérez", "email": body.Email, "tenantId": r.Header.Get("X-Tenant-ID"),
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"user": map[string]string{"id": "u-1", "name": "Juan Pérez", "email": body.Email, "role": "tecnico_red"},
 		})
 	})
 	mux.HandleFunc("/api/v1/tickets", func(w http.ResponseWriter, r *http.Request) {
@@ -47,7 +47,7 @@ func newMockV4(t *testing.T) *httptest.Server {
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"data": []map[string]any{{
+			"tickets": []map[string]any{{
 				"id": "T-1024", "title": "Sin internet", "status": "abierto",
 				"category": "averia", "priority": "alta", "assigned_to": "u-1",
 				"customer_id": "C-55", "customer_name": "Ana Gómez",

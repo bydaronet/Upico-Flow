@@ -101,9 +101,9 @@ Response `200`:
 Errores: `401 unauthorized` · `404 not_found` · `502 upstream_unavailable`.
 
 ## `PATCH /v1/tickets/{id}` — cambiar estado / campos (Sprint 1)
-Request **parcial** (solo los campos a cambiar); el BFF hace **read-modify-write** contra v4
-(⚠️ el PATCH de v4 es full-overwrite — ver `docs/UPICO_V4.md`). Campos opcionales:
-`status, priority, category, title, description, assignedTo, scheduledDate`.
+Request **parcial** (solo los campos a cambiar). El BFF lo traduce a snake_case y lo forwarda como
+**PATCH parcial real a v4** (v4 hace COALESCE; solo pisa lo enviado — ver `docs/UPICO_V4.md`).
+Campos opcionales: `status, priority, category, title, description, assignedTo, scheduledDate`.
 
 Headers: `Authorization: Bearer <accessToken>` · `Idempotency-Key: <uuid>` (recomendado).
 Request:

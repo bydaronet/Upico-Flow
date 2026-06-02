@@ -1,9 +1,9 @@
 // Command mockv4 is a standalone, in-memory mock of the UPICO v4 ERP used for
 // local development and verification of the BFF. It implements just enough of
-// the v4 contract for Sprints 0–1: login (sets upico_session), tickets list,
-// single-ticket GET, PATCH (modelled as a FULL OVERWRITE, exactly like real v4),
-// comments, and a test-only affordance to expire all cookies (to exercise
-// transparent re-login). It is NOT part of real v4.
+// the v4 contract: login (nested user, sets upico_session), tickets list
+// ({tickets,...} envelope), single-ticket GET, PATCH (PARTIAL/COALESCE),
+// comments (content + user_*), and a test-only affordance to expire all cookies
+// (to exercise transparent re-login). It is NOT part of real v4.
 package main
 
 import (
@@ -26,10 +26,8 @@ const (
 	testName     = "Juan Pérez"
 )
 
-// writableCols are the columns v4's PATCH overwrites. The mock reproduces the
-// documented gotcha: PATCH replaces EVERY one of these from the request body,
-// so anything the caller omits is wiped. This is what forces the BFF to
-// read-modify-write.
+// writableCols are the columns v4's PATCH can update. v4 does a PARTIAL update
+// (COALESCE): only the columns present in the body are touched.
 var writableCols = []string{
 	"customer_id", "service_id", "assigned_to", "title", "description",
 	"category", "priority", "status", "scheduled_date",
@@ -117,12 +115,14 @@ func (m *mock) handleLogin(w http.ResponseWriter, r *http.Request) {
 		Path:     "/",
 		HttpOnly: true,
 	})
-	// Documented assumption: v4 login returns userId in the body.
-	writeJSON(w, http.StatusOK, map[string]string{
-		"userId":   testUserID,
-		"name":     testName,
-		"email":    testEmail,
-		"tenantId": tenant,
+	// v4 nests the profile under "user" (contract §1.1).
+	writeJSON(w, http.StatusOK, map[string]any{
+		"user": map[string]string{
+			"id":    testUserID,
+			"name":  testName,
+			"email": testEmail,
+			"role":  "tecnico_red",
+		},
 	})
 }
 
@@ -144,7 +144,7 @@ func (m *mock) handleTicketsList(w http.ResponseWriter, r *http.Request) {
 	if !m.authed(w, r) {
 		return
 	}
-	assignedTo := r.URL.Query().Get("assignedTo")
+	assignedTo := r.URL.Query().Get("assigned_to")
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -157,12 +157,12 @@ func (m *mock) handleTicketsList(w http.ResponseWriter, r *http.Request) {
 	if filtered == nil {
 		filtered = []map[string]any{}
 	}
-	// Documented envelope: v4 wraps the array under "data" with pagination.
+	// Real envelope: {tickets, total, page, limit} (contract §2.2).
 	writeJSON(w, http.StatusOK, map[string]any{
-		"data":  filtered,
-		"page":  1,
-		"limit": 20,
-		"total": len(filtered),
+		"tickets": filtered,
+		"page":    1,
+		"limit":   20,
+		"total":   len(filtered),
 	})
 }
 
@@ -228,13 +228,11 @@ func (m *mock) patchTicket(w http.ResponseWriter, r *http.Request, id string) {
 		return
 	}
 
-	// Full overwrite: replace every writable column with the body's value
-	// (missing -> empty), exactly like the documented v4 UPDATE statement.
+	// Partial update (COALESCE): only the columns present in the body are
+	// touched; everything else stays as-is (contract §4.2).
 	for _, col := range writableCols {
 		if v, present := body[col]; present {
 			t[col] = v
-		} else {
-			t[col] = ""
 		}
 	}
 	// resolved_at is set by v4 itself the moment status becomes "resuelto".
@@ -254,7 +252,7 @@ func (m *mock) handleComments(w http.ResponseWriter, r *http.Request, id string)
 		return
 	}
 	var body struct {
-		Body       string `json:"body"`
+		Content    string `json:"content"`
 		IsInternal bool   `json:"is_internal"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -271,10 +269,11 @@ func (m *mock) handleComments(w http.ResponseWriter, r *http.Request, id string)
 	m.commentN++
 	c := map[string]any{
 		"id":          fmt.Sprintf("CM-%d", m.commentN),
-		"body":        body.Body,
+		"ticket_id":   id,
+		"content":     body.Content,
 		"is_internal": body.IsInternal,
-		"author_id":   testUserID,
-		"author_name": testName,
+		"user_id":     testUserID,
+		"user_name":   testName,
 		"created_at":  "2026-06-02T16:00:00Z",
 	}
 	m.comments[id] = append(m.comments[id], c)

@@ -80,9 +80,9 @@ func (c *Client) SetProvider(p SessionProvider) { c.provider = p }
 // Login performs POST /api/v1/auth/login with X-Tenant-ID set and returns the
 // session cookie + the parsed user profile.
 //
-// Assumption (documented): the v4 login response body carries the user id in a
-// field named "userId" (we also accept "id" as a fallback). See UPICO_V4.md
-// open question; the mock implements "userId".
+// v4 contract (confirmed, see docs/UPICO_V4_V5_CONTRATO_REAL.md §1.1): the login
+// response body nests the profile under "user": {id, email, name, role}. We read
+// user.id as the technician's v4 user id (used as assignedTo).
 func (c *Client) Login(ctx context.Context, tenantID, email, password string) (*LoginResult, error) {
 	body, _ := json.Marshal(map[string]string{"email": email, "password": password})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/api/v1/auth/login", bytes.NewReader(body))
@@ -110,29 +110,34 @@ func (c *Client) Login(ctx context.Context, tenantID, email, password string) (*
 		return nil, fmt.Errorf("%w: login response missing upico_session cookie", ErrUpstreamUnavailable)
 	}
 
+	// v4 nests the profile under "user". We also tolerate a flat shape as a
+	// fallback (older/mocked responses).
 	var parsed struct {
-		UserID   string `json:"userId"`
-		ID       string `json:"id"`
-		Name     string `json:"name"`
-		Email    string `json:"email"`
-		TenantID string `json:"tenantId"`
+		User struct {
+			ID    string `json:"id"`
+			Name  string `json:"name"`
+			Email string `json:"email"`
+			Role  string `json:"role"`
+		} `json:"user"`
+		// Flat fallbacks.
+		UserID string `json:"userId"`
+		ID     string `json:"id"`
+		Name   string `json:"name"`
+		Email  string `json:"email"`
 	}
 	raw, _ := io.ReadAll(resp.Body)
 	_ = json.Unmarshal(raw, &parsed)
 
-	v4UserID := parsed.UserID
+	v4UserID := firstNonEmpty(parsed.User.ID, parsed.UserID, parsed.ID)
 	if v4UserID == "" {
-		v4UserID = parsed.ID
-	}
-	if v4UserID == "" {
-		return nil, fmt.Errorf("%w: login response missing userId/id", ErrUpstreamUnavailable)
+		return nil, fmt.Errorf("%w: login response missing user.id", ErrUpstreamUnavailable)
 	}
 
 	result := &LoginResult{
 		Cookie:   cookie,
 		V4UserID: v4UserID,
-		Name:     parsed.Name,
-		Email:    parsed.Email,
+		Name:     firstNonEmpty(parsed.User.Name, parsed.Name),
+		Email:    firstNonEmpty(parsed.User.Email, parsed.Email),
 	}
 	if exp := cookieExpiry(resp); exp != nil {
 		result.ExpiresAt = exp
@@ -228,6 +233,15 @@ func (r *Response) Close() {
 		_, _ = io.Copy(io.Discard, r.body)
 		_ = r.body.Close()
 	}
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 func extractSessionCookie(resp *http.Response) string {

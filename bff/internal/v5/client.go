@@ -57,8 +57,12 @@ func (c *Client) Ingest(ctx context.Context, tenantID string, payload []byte) er
 		return fmt.Errorf("v5: build request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	// v5 requires X-Tenant-ID (it ignores any tenant in the body) and a shared
+	// secret via X-Brain-Secret (docs/UPICO_V4_V5_CONTRATO_REAL.md §9.1). We also
+	// send it as a Bearer token, which v5 accepts equivalently.
 	req.Header.Set("X-Tenant-ID", tenantID)
 	if c.apiKey != "" {
+		req.Header.Set("X-Brain-Secret", c.apiKey)
 		req.Header.Set("Authorization", "Bearer "+c.apiKey)
 	}
 

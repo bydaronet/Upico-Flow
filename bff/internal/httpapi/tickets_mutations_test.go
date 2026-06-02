@@ -20,20 +20,20 @@ import (
 
 // --- Pure unit tests (no DB) ---
 
-func TestApplyPatchPreservesUntouchedColumns(t *testing.T) {
-	obj := map[string]any{
-		"id": "T-1", "title": "Sin internet", "customer_id": "C-9",
-		"category": "averia", "priority": "alta", "status": "abierto",
-	}
+func TestPatchBodyOnlyIncludesSentFields(t *testing.T) {
 	status := "resuelto"
-	applyPatch(obj, &patchTicketRequest{Status: &status})
+	assignee := "u-9"
+	body := patchBody(&patchTicketRequest{Status: &status, AssignedTo: &assignee})
 
-	if obj["status"] != "resuelto" {
-		t.Fatalf("status not applied: %v", obj["status"])
+	// Only the sent fields, in v4's snake_case — so v4's COALESCE leaves the rest.
+	if body["status"] != "resuelto" || body["assigned_to"] != "u-9" {
+		t.Fatalf("sent fields wrong: %+v", body)
 	}
-	// Everything else must survive — this is the whole point of read-modify-write.
-	if obj["title"] != "Sin internet" || obj["customer_id"] != "C-9" || obj["category"] != "averia" {
-		t.Fatalf("untouched columns were clobbered: %+v", obj)
+	if len(body) != 2 {
+		t.Fatalf("unexpected extra fields (must be partial): %+v", body)
+	}
+	if _, ok := body["title"]; ok {
+		t.Fatalf("title must NOT be present when not sent: %+v", body)
 	}
 }
 
@@ -68,12 +68,16 @@ func TestTicketDetailFromObjectMapsComments(t *testing.T) {
 	obj := map[string]any{
 		"id": "T-1", "title": "t", "status": "abierto", "customer_id": "C-1",
 		"comments": []any{
-			map[string]any{"id": "CM-1", "body": "hola", "is_internal": true, "author_name": "Juan", "created_at": "2026-06-02T16:00:00Z"},
+			map[string]any{"id": "CM-1", "content": "hola", "is_internal": true, "user_name": "Juan", "created_at": "2026-06-02T16:00:00Z"},
 		},
 	}
 	d := ticketDetailFromObject(obj)
 	if len(d.Comments) != 1 || d.Comments[0].ID != "CM-1" || !d.Comments[0].IsInternal {
 		t.Fatalf("comment mapping failed: %+v", d.Comments)
+	}
+	// v4's `content`/`user_name` must map to the app's body/authorName.
+	if d.Comments[0].Body != "hola" || d.Comments[0].AuthorName != "Juan" {
+		t.Fatalf("content/user_name not mapped: %+v", d.Comments[0])
 	}
 	if d.CustomerID != "C-1" {
 		t.Fatalf("customerId mapping failed: %q", d.CustomerID)
@@ -123,7 +127,9 @@ func newStatefulMockV4(t *testing.T) *httptest.Server {
 		m.valid[ck] = true
 		m.mu.Unlock()
 		http.SetCookie(w, &http.Cookie{Name: "upico_session", Value: ck, Path: "/"})
-		_ = json.NewEncoder(w).Encode(map[string]string{"userId": "u-1", "name": "Juan Pérez", "email": body.Email})
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"user": map[string]string{"id": "u-1", "name": "Juan Pérez", "email": body.Email, "role": "tecnico_red"},
+		})
 	})
 	authed := func(w http.ResponseWriter, r *http.Request) bool {
 		ck, _ := r.Cookie("upico_session")
@@ -150,12 +156,12 @@ func newStatefulMockV4(t *testing.T) *httptest.Server {
 				return
 			}
 			var body struct {
-				Body       string `json:"body"`
+				Content    string `json:"content"`
 				IsInternal bool   `json:"is_internal"`
 			}
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			m.n++
-			c := map[string]any{"id": "CM-1", "body": body.Body, "is_internal": body.IsInternal, "author_name": "Juan Pérez", "created_at": "2026-06-02T16:00:00Z"}
+			c := map[string]any{"id": "CM-1", "ticket_id": id, "content": body.Content, "is_internal": body.IsInternal, "user_id": "u-1", "user_name": "Juan Pérez", "created_at": "2026-06-02T16:00:00Z"}
 			m.comments[id] = append(m.comments[id], c)
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(map[string]any{"data": c})
@@ -178,11 +184,9 @@ func newStatefulMockV4(t *testing.T) *httptest.Server {
 		case http.MethodPatch:
 			var body map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&body)
-			for _, col := range writable { // FULL overwrite
+			for _, col := range writable { // PARTIAL update (COALESCE): only present cols
 				if v, present := body[col]; present {
 					t[col] = v
-				} else {
-					t[col] = ""
 				}
 			}
 			m.tickets[id] = t
@@ -225,10 +229,10 @@ func TestPatchTicketReadModifyWrite(t *testing.T) {
 
 	access := loginForToken(t, router)
 
-	// PATCH only the status. The mock OVERWRITES all columns, so if the BFF
-	// didn't read-modify-write, title/customer would come back blank.
-	patchBody, _ := json.Marshal(map[string]string{"status": "resuelto"})
-	req := httptest.NewRequest(http.MethodPatch, "/v1/tickets/T-1024", bytes.NewReader(patchBody))
+	// PATCH only the status. v4 does a PARTIAL update, so title/customer must
+	// stay intact while status flips to resuelto.
+	patchJSON, _ := json.Marshal(map[string]string{"status": "resuelto"})
+	req := httptest.NewRequest(http.MethodPatch, "/v1/tickets/T-1024", bytes.NewReader(patchJSON))
 	req.Header.Set("Authorization", "Bearer "+access)
 	req.Header.Set("Idempotency-Key", "patch-key-1")
 	rr := httptest.NewRecorder()
@@ -242,15 +246,15 @@ func TestPatchTicketReadModifyWrite(t *testing.T) {
 		t.Fatalf("status not updated: %q", detail.Status)
 	}
 	if detail.Title != "Sin internet en domicilio" {
-		t.Fatalf("read-modify-write FAILED: title was clobbered to %q", detail.Title)
+		t.Fatalf("partial PATCH FAILED: title was clobbered to %q", detail.Title)
 	}
 	if detail.CustomerID != "C-55" || detail.Category != "averia" {
-		t.Fatalf("read-modify-write FAILED: columns lost: %+v", detail)
+		t.Fatalf("partial PATCH FAILED: columns lost: %+v", detail)
 	}
 
 	// Idempotent replay: same key returns the stored response, header set.
 	rr2 := httptest.NewRecorder()
-	req2 := httptest.NewRequest(http.MethodPatch, "/v1/tickets/T-1024", bytes.NewReader(patchBody))
+	req2 := httptest.NewRequest(http.MethodPatch, "/v1/tickets/T-1024", bytes.NewReader(patchJSON))
 	req2.Header.Set("Authorization", "Bearer "+access)
 	req2.Header.Set("Idempotency-Key", "patch-key-1")
 	router.ServeHTTP(rr2, req2)

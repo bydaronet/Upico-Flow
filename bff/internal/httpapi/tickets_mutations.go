@@ -28,17 +28,22 @@ var (
 	}
 )
 
-// v4Comment is the snake_case shape v4 uses for a ticket comment.
+// v4Comment is the snake_case shape v4 uses for a ticket comment
+// (docs/UPICO_V4_V5_CONTRATO_REAL.md §5.1): the text field is `content` and the
+// author is `user_id`/`user_name` (NOT body/author_*).
 type v4Comment struct {
 	ID         string `json:"id"`
-	Body       string `json:"body"`
+	TicketID   string `json:"ticket_id"`
+	UserID     string `json:"user_id"`
+	UserName   string `json:"user_name"`
+	Content    string `json:"content"`
 	IsInternal bool   `json:"is_internal"`
-	AuthorID   string `json:"author_id"`
-	AuthorName string `json:"author_name"`
 	CreatedAt  string `json:"created_at"`
 }
 
-// commentDTO is the camelCase comment returned to the app.
+// commentDTO is the camelCase comment returned to the app. Kept stable (body /
+// authorName) so the app↔BFF contract doesn't change — the BFF maps v4's
+// content/user_* onto it.
 type commentDTO struct {
 	ID         string `json:"id"`
 	Body       string `json:"body"`
@@ -46,6 +51,18 @@ type commentDTO struct {
 	AuthorID   string `json:"authorId"`
 	AuthorName string `json:"authorName"`
 	CreatedAt  string `json:"createdAt"`
+}
+
+// v4CommentToDTO maps v4's comment shape to the app-facing DTO.
+func v4CommentToDTO(vc *v4Comment) commentDTO {
+	return commentDTO{
+		ID:         vc.ID,
+		Body:       vc.Content,
+		IsInternal: vc.IsInternal,
+		AuthorID:   vc.UserID,
+		AuthorName: vc.UserName,
+		CreatedAt:  vc.CreatedAt,
+	}
 }
 
 // ticketDetailDTO is the full single-OT shape returned to the app. It is the
@@ -108,12 +125,13 @@ type patchTicketRequest struct {
 	ScheduledDate *string `json:"scheduledDate"`
 }
 
-// handlePatchTicket changes fields on a ticket using READ-MODIFY-WRITE.
+// handlePatchTicket changes fields on a ticket with a PARTIAL update.
 //
-// ⚠️ v4's PATCH /tickets/{id} is a FULL OVERWRITE: it pisa every column with
-// whatever body it receives, so sending just {"status":"resuelto"} would wipe
-// title/customer/category/etc. We therefore GET the current ticket, merge the
-// requested change onto the complete object, and PATCH the whole thing back.
+// v4's PATCH /tickets/{id} is a real partial update (COALESCE): only the fields
+// present in the body are touched, the rest are left untouched
+// (docs/UPICO_V4_FLOW_CAMBIOS.md §4.2). So we just translate the app's camelCase
+// partial request to v4's snake_case body and forward it — no read-modify-write.
+// v4 validates enums and returns 400 on bad values; we also validate up front.
 func (s *Server) handlePatchTicket(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	userID := userIDFromCtx(ctx)
@@ -138,26 +156,8 @@ func (s *Server) handlePatchTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// READ: fetch the full current object.
-	obj, status, err := s.fetchTicketObject(ctx, userID, id)
-	if err != nil {
-		writeUpstreamError(w, err)
-		return
-	}
-	if status == http.StatusNotFound {
-		writeError(w, http.StatusNotFound, "not_found", "ticket not found")
-		return
-	}
-	if status < 200 || status >= 300 {
-		writeError(w, http.StatusBadGateway, "upstream_unavailable", "UPICO v4 returned an error")
-		return
-	}
-
-	// MODIFY: apply only the provided fields onto the complete object.
-	applyPatch(obj, &req)
-
-	// WRITE: PATCH the whole object back so no column is clobbered.
-	body, _ := json.Marshal(obj)
+	// Translate the partial change to v4's snake_case body (only present fields).
+	body, _ := json.Marshal(patchBody(&req))
 	resp, err := s.deps.Upico.Do(ctx, userID, http.MethodPatch, "/api/v1/tickets/"+id, "", body)
 	if err != nil {
 		writeUpstreamError(w, err)
@@ -168,16 +168,21 @@ func (s *Server) handlePatchTicket(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, "upstream_unavailable", "could not read UPICO v4 response")
 		return
 	}
+	if resp.StatusCode == http.StatusNotFound {
+		writeError(w, http.StatusNotFound, "not_found", "ticket not found")
+		return
+	}
+	if resp.StatusCode == http.StatusBadRequest {
+		writeError(w, http.StatusBadRequest, "invalid_request", "UPICO v4 rejected the update")
+		return
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		writeError(w, http.StatusBadGateway, "upstream_unavailable", "UPICO v4 rejected the update")
 		return
 	}
 
-	// Prefer the object v4 echoed back; fall back to our merged object.
-	updated := obj
-	if echoed, perr := extractTicketObject(patched); perr == nil && len(echoed) > 0 {
-		updated = echoed
-	}
+	// v4 echoes the updated ticket (plain, snake_case). Map it back to the DTO.
+	updated, _ := extractTicketObject(patched)
 	s.finishMutation(w, r, userID, key, http.StatusOK, ticketDetailFromObject(updated))
 }
 
@@ -216,8 +221,9 @@ func (s *Server) handleAddComment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// v4 expects {content, is_internal} (snake_case). The app's `body` maps to v4's `content`.
 	v4Body, _ := json.Marshal(map[string]any{
-		"body":        req.Body,
+		"content":     req.Body,
 		"is_internal": req.IsInternal,
 	})
 	resp, err := s.deps.Upico.Do(ctx, userID, http.MethodPost, "/api/v1/tickets/"+id+"/comments", "", v4Body)
@@ -248,14 +254,7 @@ func (s *Server) handleAddComment(w http.ResponseWriter, r *http.Request) {
 	// — a failure here must never fail the comment the technician just posted.
 	s.enqueueCommentIngest(ctx, userID, id, req.Body, req.IsInternal, vc.ID)
 
-	s.finishMutation(w, r, userID, key, http.StatusCreated, commentDTO{
-		ID:         vc.ID,
-		Body:       vc.Body,
-		IsInternal: vc.IsInternal,
-		AuthorID:   vc.AuthorID,
-		AuthorName: vc.AuthorName,
-		CreatedAt:  vc.CreatedAt,
-	})
+	s.finishMutation(w, r, userID, key, http.StatusCreated, v4CommentToDTO(&vc))
 }
 
 // fetchTicketObject GETs a single ticket and returns its object as a generic
@@ -319,30 +318,32 @@ func validatePatch(req *patchTicketRequest) error {
 	return nil
 }
 
-// applyPatch mutates the full v4 object in place, mapping the app's camelCase
-// fields to v4's snake_case columns. Only provided fields are touched.
-func applyPatch(obj map[string]any, req *patchTicketRequest) {
+// patchBody builds v4's snake_case PARTIAL update body: only the fields the app
+// actually sent are included, so v4's COALESCE leaves everything else untouched.
+func patchBody(req *patchTicketRequest) map[string]any {
+	body := map[string]any{}
 	if req.Status != nil {
-		obj["status"] = *req.Status
+		body["status"] = *req.Status
 	}
 	if req.Priority != nil {
-		obj["priority"] = *req.Priority
+		body["priority"] = *req.Priority
 	}
 	if req.Category != nil {
-		obj["category"] = *req.Category
+		body["category"] = *req.Category
 	}
 	if req.Title != nil {
-		obj["title"] = *req.Title
+		body["title"] = *req.Title
 	}
 	if req.Description != nil {
-		obj["description"] = *req.Description
+		body["description"] = *req.Description
 	}
 	if req.AssignedTo != nil {
-		obj["assigned_to"] = *req.AssignedTo
+		body["assigned_to"] = *req.AssignedTo
 	}
 	if req.ScheduledDate != nil {
-		obj["scheduled_date"] = *req.ScheduledDate
+		body["scheduled_date"] = *req.ScheduledDate
 	}
+	return body
 }
 
 // ticketDetailFromObject maps a v4 ticket object (snake_case map) to the detail
@@ -369,26 +370,20 @@ func ticketDetailFromObject(obj map[string]any) ticketDetailDTO {
 			if cm, ok := rc.(map[string]any); ok {
 				var vc v4Comment
 				remapComment(cm, &vc)
-				d.Comments = append(d.Comments, commentDTO{
-					ID:         vc.ID,
-					Body:       vc.Body,
-					IsInternal: vc.IsInternal,
-					AuthorID:   vc.AuthorID,
-					AuthorName: vc.AuthorName,
-					CreatedAt:  vc.CreatedAt,
-				})
+				d.Comments = append(d.Comments, v4CommentToDTO(&vc))
 			}
 		}
 	}
 	return d
 }
 
-// remapComment copies snake_case comment fields out of a generic map.
+// remapComment copies v4's snake_case comment fields out of a generic map.
 func remapComment(m map[string]any, vc *v4Comment) {
 	vc.ID = str(m, "id")
-	vc.Body = str(m, "body")
-	vc.AuthorID = str(m, "author_id")
-	vc.AuthorName = str(m, "author_name")
+	vc.TicketID = str(m, "ticket_id")
+	vc.UserID = str(m, "user_id")
+	vc.UserName = str(m, "user_name")
+	vc.Content = str(m, "content")
 	vc.CreatedAt = str(m, "created_at")
 	if b, ok := m["is_internal"].(bool); ok {
 		vc.IsInternal = b
