@@ -1,0 +1,408 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/bydaronet/upico-flow/bff/internal/upico"
+)
+
+// Allowed enum values for OT mutations (per docs/UPICO_V4.md). We validate
+// before touching v4 so a typo never corrupts a production ticket.
+var (
+	validStatus = map[string]bool{
+		"abierto": true, "en_progreso": true, "esperando": true,
+		"resuelto": true, "cerrado": true,
+	}
+	validCategory = map[string]bool{
+		"instalacion": true, "averia": true, "corte": true, "reconexion": true,
+		"mantenimiento": true, "reclamo": true, "consulta": true, "general": true,
+	}
+	validPriority = map[string]bool{
+		"baja": true, "media": true, "alta": true, "urgente": true,
+	}
+)
+
+// v4Comment is the snake_case shape v4 uses for a ticket comment.
+type v4Comment struct {
+	ID         string `json:"id"`
+	Body       string `json:"body"`
+	IsInternal bool   `json:"is_internal"`
+	AuthorID   string `json:"author_id"`
+	AuthorName string `json:"author_name"`
+	CreatedAt  string `json:"created_at"`
+}
+
+// commentDTO is the camelCase comment returned to the app.
+type commentDTO struct {
+	ID         string `json:"id"`
+	Body       string `json:"body"`
+	IsInternal bool   `json:"isInternal"`
+	AuthorID   string `json:"authorId"`
+	AuthorName string `json:"authorName"`
+	CreatedAt  string `json:"createdAt"`
+}
+
+// ticketDetailDTO is the full single-OT shape returned to the app. It is the
+// list DTO plus the fields only the detail screen needs (description, service,
+// resolvedAt, and the comment thread).
+type ticketDetailDTO struct {
+	ID            string       `json:"id"`
+	Title         string       `json:"title"`
+	Description   string       `json:"description"`
+	Status        string       `json:"status"`
+	Category      string       `json:"category"`
+	Priority      string       `json:"priority"`
+	CustomerID    string       `json:"customerId"`
+	CustomerName  string       `json:"customerName"`
+	ServiceID     string       `json:"serviceId"`
+	ScheduledDate string       `json:"scheduledDate"`
+	ResolvedAt    string       `json:"resolvedAt"`
+	AssignedTo    string       `json:"assignedTo"`
+	CreatedAt     string       `json:"createdAt"`
+	Comments      []commentDTO `json:"comments"`
+}
+
+// handleGetTicket proxies GET /api/v1/tickets/{id} and maps it to the detail DTO.
+func (s *Server) handleGetTicket(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	userID := userIDFromCtx(ctx)
+	id := chi.URLParam(r, "id")
+	if id == "" {
+		writeError(w, http.StatusBadRequest, "invalid_request", "missing ticket id")
+		return
+	}
+
+	obj, status, err := s.fetchTicketObject(ctx, userID, id)
+	if err != nil {
+		writeUpstreamError(w, err)
+		return
+	}
+	if status == http.StatusNotFound {
+		writeError(w, http.StatusNotFound, "not_found", "ticket not found")
+		return
+	}
+	if status < 200 || status >= 300 {
+		writeError(w, http.StatusBadGateway, "upstream_unavailable", "UPICO v4 returned an error")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, ticketDetailFromObject(obj))
+}
+
+// patchTicketRequest is the app-facing partial update. Every field is optional;
+// only the ones present are applied. This is a PARTIAL request from the app even
+// though the v4 PATCH it drives is a full overwrite (handled below).
+type patchTicketRequest struct {
+	Status        *string `json:"status"`
+	Priority      *string `json:"priority"`
+	Category      *string `json:"category"`
+	Title         *string `json:"title"`
+	Description   *string `json:"description"`
+	AssignedTo    *string `json:"assignedTo"`
+	ScheduledDate *string `json:"scheduledDate"`
+}
+
+// handlePatchTicket changes fields on a ticket using READ-MODIFY-WRITE.
+//
+// ⚠️ v4's PATCH /tickets/{id} is a FULL OVERWRITE: it pisa every column with
+// whatever body it receives, so sending just {"status":"resuelto"} would wipe
+// title/customer/category/etc. We therefore GET the current ticket, merge the
+// requested change onto the complete object, and PATCH the whole thing back.
+func (s *Server) handlePatchTicket(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	userID := userIDFromCtx(ctx)
+	id := chi.URLParam(r, "id")
+	if id == "" {
+		writeError(w, http.StatusBadRequest, "invalid_request", "missing ticket id")
+		return
+	}
+
+	var req patchTicketRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", "malformed JSON body")
+		return
+	}
+	if err := validatePatch(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+
+	key := r.Header.Get(idempotencyHeader)
+	if s.replayMutation(w, r, userID, key) {
+		return
+	}
+
+	// READ: fetch the full current object.
+	obj, status, err := s.fetchTicketObject(ctx, userID, id)
+	if err != nil {
+		writeUpstreamError(w, err)
+		return
+	}
+	if status == http.StatusNotFound {
+		writeError(w, http.StatusNotFound, "not_found", "ticket not found")
+		return
+	}
+	if status < 200 || status >= 300 {
+		writeError(w, http.StatusBadGateway, "upstream_unavailable", "UPICO v4 returned an error")
+		return
+	}
+
+	// MODIFY: apply only the provided fields onto the complete object.
+	applyPatch(obj, &req)
+
+	// WRITE: PATCH the whole object back so no column is clobbered.
+	body, _ := json.Marshal(obj)
+	resp, err := s.deps.Upico.Do(ctx, userID, http.MethodPatch, "/api/v1/tickets/"+id, "", body)
+	if err != nil {
+		writeUpstreamError(w, err)
+		return
+	}
+	patched, err := resp.Bytes()
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "upstream_unavailable", "could not read UPICO v4 response")
+		return
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		writeError(w, http.StatusBadGateway, "upstream_unavailable", "UPICO v4 rejected the update")
+		return
+	}
+
+	// Prefer the object v4 echoed back; fall back to our merged object.
+	updated := obj
+	if echoed, perr := extractTicketObject(patched); perr == nil && len(echoed) > 0 {
+		updated = echoed
+	}
+	s.finishMutation(w, r, userID, key, http.StatusOK, ticketDetailFromObject(updated))
+}
+
+// addCommentRequest is the app-facing comment body.
+type addCommentRequest struct {
+	Body       string `json:"body"`
+	IsInternal bool   `json:"isInternal"`
+}
+
+// handleAddComment proxies POST /api/v1/tickets/{id}/comments. Comments are the
+// technician's field notes; is_internal separates internal notes from
+// customer-visible ones. Idempotent on the Idempotency-Key header so the offline
+// outbox never double-posts.
+func (s *Server) handleAddComment(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	userID := userIDFromCtx(ctx)
+	id := chi.URLParam(r, "id")
+	if id == "" {
+		writeError(w, http.StatusBadRequest, "invalid_request", "missing ticket id")
+		return
+	}
+
+	var req addCommentRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", "malformed JSON body")
+		return
+	}
+	req.Body = strings.TrimSpace(req.Body)
+	if req.Body == "" {
+		writeError(w, http.StatusBadRequest, "invalid_request", "comment body is required")
+		return
+	}
+
+	key := r.Header.Get(idempotencyHeader)
+	if s.replayMutation(w, r, userID, key) {
+		return
+	}
+
+	v4Body, _ := json.Marshal(map[string]any{
+		"body":        req.Body,
+		"is_internal": req.IsInternal,
+	})
+	resp, err := s.deps.Upico.Do(ctx, userID, http.MethodPost, "/api/v1/tickets/"+id+"/comments", "", v4Body)
+	if err != nil {
+		writeUpstreamError(w, err)
+		return
+	}
+	raw, err := resp.Bytes()
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "upstream_unavailable", "could not read UPICO v4 response")
+		return
+	}
+	if resp.StatusCode == http.StatusNotFound {
+		writeError(w, http.StatusNotFound, "not_found", "ticket not found")
+		return
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		writeError(w, http.StatusBadGateway, "upstream_unavailable", "UPICO v4 rejected the comment")
+		return
+	}
+
+	var vc v4Comment
+	if obj, perr := extractObject(raw); perr == nil {
+		remapComment(obj, &vc)
+	}
+	s.finishMutation(w, r, userID, key, http.StatusCreated, commentDTO{
+		ID:         vc.ID,
+		Body:       vc.Body,
+		IsInternal: vc.IsInternal,
+		AuthorID:   vc.AuthorID,
+		AuthorName: vc.AuthorName,
+		CreatedAt:  vc.CreatedAt,
+	})
+}
+
+// fetchTicketObject GETs a single ticket and returns its object as a generic
+// map (preserving every column so read-modify-write loses nothing), plus the
+// upstream HTTP status.
+func (s *Server) fetchTicketObject(ctx context.Context, userID, id string) (map[string]any, int, error) {
+	resp, err := s.deps.Upico.Do(ctx, userID, http.MethodGet, "/api/v1/tickets/"+id, "", nil)
+	if err != nil {
+		return nil, 0, err
+	}
+	raw, err := resp.Bytes()
+	if err != nil {
+		return nil, 0, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, resp.StatusCode, nil
+	}
+	obj, err := extractTicketObject(raw)
+	if err != nil {
+		return nil, resp.StatusCode, err
+	}
+	return obj, resp.StatusCode, nil
+}
+
+// extractTicketObject pulls the ticket object out of a v4 single-ticket
+// response, accepting either {"data": {...}} or a bare {...}.
+func extractTicketObject(raw []byte) (map[string]any, error) {
+	return extractObject(raw)
+}
+
+// extractObject decodes a JSON object that may be wrapped under "data".
+func extractObject(raw []byte) (map[string]any, error) {
+	var top map[string]any
+	if err := json.Unmarshal(raw, &top); err != nil {
+		return nil, err
+	}
+	if data, ok := top["data"]; ok {
+		if m, ok := data.(map[string]any); ok {
+			return m, nil
+		}
+	}
+	return top, nil
+}
+
+// validatePatch rejects empty updates and out-of-enum values before we hit v4.
+func validatePatch(req *patchTicketRequest) error {
+	if req.Status == nil && req.Priority == nil && req.Category == nil &&
+		req.Title == nil && req.Description == nil && req.AssignedTo == nil &&
+		req.ScheduledDate == nil {
+		return errors.New("no fields to update")
+	}
+	if req.Status != nil && !validStatus[*req.Status] {
+		return errors.New("invalid status")
+	}
+	if req.Priority != nil && !validPriority[*req.Priority] {
+		return errors.New("invalid priority")
+	}
+	if req.Category != nil && !validCategory[*req.Category] {
+		return errors.New("invalid category")
+	}
+	return nil
+}
+
+// applyPatch mutates the full v4 object in place, mapping the app's camelCase
+// fields to v4's snake_case columns. Only provided fields are touched.
+func applyPatch(obj map[string]any, req *patchTicketRequest) {
+	if req.Status != nil {
+		obj["status"] = *req.Status
+	}
+	if req.Priority != nil {
+		obj["priority"] = *req.Priority
+	}
+	if req.Category != nil {
+		obj["category"] = *req.Category
+	}
+	if req.Title != nil {
+		obj["title"] = *req.Title
+	}
+	if req.Description != nil {
+		obj["description"] = *req.Description
+	}
+	if req.AssignedTo != nil {
+		obj["assigned_to"] = *req.AssignedTo
+	}
+	if req.ScheduledDate != nil {
+		obj["scheduled_date"] = *req.ScheduledDate
+	}
+}
+
+// ticketDetailFromObject maps a v4 ticket object (snake_case map) to the detail
+// DTO, including any embedded comments array.
+func ticketDetailFromObject(obj map[string]any) ticketDetailDTO {
+	d := ticketDetailDTO{
+		ID:            str(obj, "id"),
+		Title:         str(obj, "title"),
+		Description:   str(obj, "description"),
+		Status:        str(obj, "status"),
+		Category:      str(obj, "category"),
+		Priority:      str(obj, "priority"),
+		CustomerID:    str(obj, "customer_id"),
+		CustomerName:  str(obj, "customer_name"),
+		ServiceID:     str(obj, "service_id"),
+		ScheduledDate: str(obj, "scheduled_date"),
+		ResolvedAt:    str(obj, "resolved_at"),
+		AssignedTo:    str(obj, "assigned_to"),
+		CreatedAt:     str(obj, "created_at"),
+		Comments:      []commentDTO{},
+	}
+	if rawComments, ok := obj["comments"].([]any); ok {
+		for _, rc := range rawComments {
+			if cm, ok := rc.(map[string]any); ok {
+				var vc v4Comment
+				remapComment(cm, &vc)
+				d.Comments = append(d.Comments, commentDTO{
+					ID:         vc.ID,
+					Body:       vc.Body,
+					IsInternal: vc.IsInternal,
+					AuthorID:   vc.AuthorID,
+					AuthorName: vc.AuthorName,
+					CreatedAt:  vc.CreatedAt,
+				})
+			}
+		}
+	}
+	return d
+}
+
+// remapComment copies snake_case comment fields out of a generic map.
+func remapComment(m map[string]any, vc *v4Comment) {
+	vc.ID = str(m, "id")
+	vc.Body = str(m, "body")
+	vc.AuthorID = str(m, "author_id")
+	vc.AuthorName = str(m, "author_name")
+	vc.CreatedAt = str(m, "created_at")
+	if b, ok := m["is_internal"].(bool); ok {
+		vc.IsInternal = b
+	}
+}
+
+// str safely reads a string field from a generic map (missing/non-string -> "").
+func str(m map[string]any, key string) string {
+	if v, ok := m[key].(string); ok {
+		return v
+	}
+	return ""
+}
+
+// writeUpstreamError maps a v4 client error to the app-facing error envelope.
+func writeUpstreamError(w http.ResponseWriter, err error) {
+	if errors.Is(err, upico.ErrUnauthorized) {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "could not authenticate with UPICO v4")
+		return
+	}
+	writeError(w, http.StatusBadGateway, "upstream_unavailable", "UPICO v4 is unreachable")
+}

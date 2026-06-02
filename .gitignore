@@ -36,3 +36,7 @@ Thumbs.db
 # ----- Local data -----
 *.sqlite
 *.db-journal
+
+# ----- Local toolchain helpers (no commitear) -----
+.docker-ca/
+bff/uploads/

@@ -1,10 +1,17 @@
-# Contrato app ↔ BFF (Sprint 0)
+# Contrato app ↔ BFF (Sprints 0–3)
 
 > Fuente de verdad del contrato entre la app Flutter y el BFF Go. No driftear sin actualizar este doc.
 > El móvil habla SOLO JWT con el BFF; nunca ve la cookie de v4.
 
 Base URL del BFF (dev): `http://localhost:8080`. Prefijo: `/v1`.
 Errores en JSON: `{ "error": { "code": "string", "message": "string" } }`.
+
+## Idempotencia (offline-first)
+Toda mutación (`PATCH`, `POST`) acepta el header **`Idempotency-Key: <uuid>`**. El outbox de la app
+estampa un UUID por operación encolada; si la red se corta tras aplicar el cambio en v4 pero antes de
+recibir el ACK, el worker reintenta la MISMA operación y el BFF **replaya** la respuesta guardada
+(header `Idempotent-Replayed: true`) en vez de duplicar el comentario / reaplicar el cambio. Solo se
+cachean respuestas 2xx; un error queda reintenable.
 
 ## `POST /v1/auth/login`
 Login del técnico. El BFF se loguea contra v4 por detrás y devuelve tokens propios.
@@ -63,6 +70,63 @@ Response `200`:
 Errores: `401 unauthorized` (JWT inválido/expirado → la app refresca) · `502 upstream_unavailable`.
 
 > El BFF mapea snake_case de v4 (`assigned_to`, `customer_id`, `scheduled_date`) → camelCase del DTO.
+
+## `GET /v1/tickets/{id}` — detalle de OT (Sprint 1)
+Proxya `GET /api/v1/tickets/{id}` y mapea snake→camel. Incluye `description`, `serviceId`,
+`resolvedAt` y el hilo de `comments`.
+
+Headers: `Authorization: Bearer <accessToken>`.
+Response `200`:
+```json
+{
+  "id": "T-1024",
+  "title": "Sin internet en domicilio",
+  "description": "Cliente reporta corte total del servicio",
+  "status": "abierto",
+  "category": "averia",
+  "priority": "alta",
+  "customerId": "C-55",
+  "customerName": "Ana Gómez",
+  "serviceId": "S-9",
+  "scheduledDate": "2026-06-03T13:00:00Z",
+  "resolvedAt": "",
+  "assignedTo": "<v4_user_id>",
+  "createdAt": "2026-06-02T09:00:00Z",
+  "comments": [
+    { "id": "CM-1", "body": "Reparado en sitio", "isInternal": false,
+      "authorId": "<v4_user_id>", "authorName": "Juan Pérez", "createdAt": "2026-06-02T16:00:00Z" }
+  ]
+}
+```
+Errores: `401 unauthorized` · `404 not_found` · `502 upstream_unavailable`.
+
+## `PATCH /v1/tickets/{id}` — cambiar estado / campos (Sprint 1)
+Request **parcial** (solo los campos a cambiar); el BFF hace **read-modify-write** contra v4
+(⚠️ el PATCH de v4 es full-overwrite — ver `docs/UPICO_V4.md`). Campos opcionales:
+`status, priority, category, title, description, assignedTo, scheduledDate`.
+
+Headers: `Authorization: Bearer <accessToken>` · `Idempotency-Key: <uuid>` (recomendado).
+Request:
+```json
+{ "status": "resuelto" }
+```
+Response `200`: el `ticketDetail` completo y actualizado (mismo shape que `GET /v1/tickets/{id}`).
+Errores: `400 invalid_request` (sin campos / enum inválido) · `401 unauthorized` · `404 not_found` · `502 upstream_unavailable`.
+
+> Validación de enums en el BFF antes de tocar v4: `status` {abierto, en_progreso, esperando, resuelto, cerrado},
+> `category` {instalacion, averia, corte, reconexion, mantenimiento, reclamo, consulta, general},
+> `priority` {baja, media, alta, urgente}. `resolved_at` lo setea v4 solo al pasar a `resuelto`.
+
+## `POST /v1/tickets/{id}/comments` — comentar (Sprint 1)
+Proxya `POST /api/v1/tickets/{id}/comments`. `isInternal` separa nota interna (técnico) de visible al cliente.
+
+Headers: `Authorization: Bearer <accessToken>` · `Idempotency-Key: <uuid>` (recomendado).
+Request:
+```json
+{ "body": "Reparado en sitio, señal OK", "isInternal": false }
+```
+Response `201`: el comentario creado (mismo shape que un item de `comments`).
+Errores: `400 invalid_request` (body vacío) · `401 unauthorized` · `404 not_found` · `502 upstream_unavailable`.
 
 ## `GET /healthz`
 Liveness. `200 { "status": "ok" }`.

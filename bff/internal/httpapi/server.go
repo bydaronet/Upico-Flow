@@ -44,6 +44,9 @@ func NewRouter(deps Deps) http.Handler {
 		r.Group(func(r chi.Router) {
 			r.Use(jwtAuth(deps.JWT))
 			r.Get("/tickets", s.handleListTickets)
+			r.Get("/tickets/{id}", s.handleGetTicket)
+			r.Patch("/tickets/{id}", s.handlePatchTicket)
+			r.Post("/tickets/{id}/comments", s.handleAddComment)
 		})
 	})
 

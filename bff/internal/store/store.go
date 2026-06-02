@@ -12,10 +12,11 @@ import (
 
 // Store wraps a pgx connection pool and exposes typed repositories.
 type Store struct {
-	pool         *pgxpool.Pool
-	Users        *UserRepo
-	V4Sessions   *V4SessionRepo
+	pool          *pgxpool.Pool
+	Users         *UserRepo
+	V4Sessions    *V4SessionRepo
 	RefreshTokens *RefreshTokenRepo
+	Idempotency   *IdempotencyRepo
 }
 
 // New opens a pgxpool against databaseURL and pings it.
@@ -43,6 +44,7 @@ func New(ctx context.Context, databaseURL string) (*Store, error) {
 	s.Users = &UserRepo{pool: pool}
 	s.V4Sessions = &V4SessionRepo{pool: pool}
 	s.RefreshTokens = &RefreshTokenRepo{pool: pool}
+	s.Idempotency = &IdempotencyRepo{pool: pool}
 	return s, nil
 }
 
